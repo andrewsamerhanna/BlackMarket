@@ -12,4 +12,5 @@ Core.lua
 Store.lua
 Comm.lua
 Sync.lua
+Inventory.lua
 UI.lua

@@ -82,6 +82,8 @@ local function InitDB()
   db.sellers = db.sellers or {}   -- [sellerName] = { seq, lastSeen, purgedBelow, listings = { [n] = listing } }
   db.peers = db.peers or {}       -- [name] = lastHeardTime, used for whisper fallback
   db.contacts = db.contacts or {} -- [name] = { key = listingKey, time } listings we whispered about
+  db.history = db.history or {}   -- our removed listings: { itemID, count, price, side, reason, time }
+  db.bank = db.bank or {}         -- [character] = { [itemID] = count } as of the last bank visit
   -- Future migrations go here: if db.schema < 2 then ... db.schema = 2 end
   BM.db = db
 end
@@ -121,6 +123,7 @@ BM:RegisterEvent("PLAYER_LOGIN", function()
   BM.Store:RefreshOwnListings()
   BM.Comm:Init()
   BM.Sync:Init()
+  BM.Inventory:Init()
 end)
 
 -- Trade helper: when a trade window opens, remind both sides what was listed.
