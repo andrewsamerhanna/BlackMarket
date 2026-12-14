@@ -430,6 +430,11 @@ function Store:ItemIcon(itemID)
 end
 
 function Store:ItemLabel(l)
+  local spell = self:RecipeSpell(l)
+  if spell and spell < 0 then -- lockbox unlock
+    local r = self:Recipe(l)
+    if r then return BM.Recipes:Label(r) end
+  end
   if l.itemID == 0 then
     local r = self:Recipe(l)
     return r and BM.Recipes:Label(r) or "unknown recipe"

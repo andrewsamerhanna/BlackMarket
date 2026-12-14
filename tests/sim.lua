@@ -953,7 +953,7 @@ check(belt and belt.name == "Fine Leather Belt" and belt.item == 4246 and belt.p
   and belt.skill == 55, "Fine Leather Belt is in the data with its item and skill")
 check(#belt.reagents == 2 and belt.reagents[1].id == 2318 and belt.reagents[1].count == 6
   and belt.reagents[2].id == 2320 and belt.reagents[2].count == 2, "its mats: 6 Light Leather, 2 Coarse Thread")
-check(Rec:Count() > 2400 and #Rec:Professions() == 12, "every profession and over 2,400 recipes (" .. Rec:Count() .. ")")
+check(Rec:Count() > 2400 and #Rec:Professions() == 13, "every profession plus lockpicking, over 2,400 recipes (" .. Rec:Count() .. ")")
 local inWaist = false
 for _, t in ipairs(Rec:Tree()) do
   if t.prof.name == "Leatherworking" then
@@ -1038,12 +1038,27 @@ f = crafts(nil, nil, nil, 50, 60)
 check(f.belt and not f.ench, "skill 50-60 keeps the belt (55), not the 150 enchant")
 check(crafts(nil, nil, nil, 100).ench and not crafts(nil, nil, nil, 100).belt, "skill 100+ shows the enchant, not the belt")
 
+local iron = Rec:Get(-4634)
+check(iron and iron.lock and iron.skill == 70 and Rec:Group(iron) == "Lockboxes"
+  and iron.prof.name == "Lockpicking (Rogue)", "Lockpicking (Rogue) > Lockboxes > Iron Lockbox, skill 70")
+local ll = Rq.BM.Store:Post(4634, 3, 2000, "B", "", "craft", "P", -4634)
+advance(30)
+local cll = Cr.BM.Store:GetSeller("Rhea").listings[ll.n]
+check(cll and Cr.BM.Store:Recipe(cll) == Cr.BM.Recipes:Get(-4634) and Cr.BM.Store:ItemLabel(cll):find("Unlock", 1, true),
+  "an unlock request reaches others and reads Unlock: <box>")
+Cr.BM.UI:BidOnRequest(cll, 1500)
+advance(10)
+local lb = Rq.BM.Inquiries:List(ll)
+check(#lb == 1 and lb[1].offer and lb[1].offer.price == 1500, "a rogue's bid on the unlock request arrives as an offer")
+
 local craft_ok, craft_err = pcall(function()
   local UI = Rq.BM.UI
   UI:Open("browse")
   UI.W.state.side = "B"
   UI:Refresh()
   UI:ShowCraftRecipe(belt)
+  UI:CraftFormSubmit()
+  UI:ShowCraftRecipe(iron)
   UI:CraftFormSubmit()
   UI:ShowCraftRecipe(ench)
   UI:EditCraft(el)

@@ -504,11 +504,11 @@ end
 -- What a fee box should start at: blank when mats are provided (the crafter
 -- names their fee), else the item's AH price, or what the mats cost.
 local function SuggestedFee(r, provides)
-  if provides then return nil end
+  if provides or r.lock then return nil end
   local ah = r.item > 0 and BM.AHScan:LowestPrice(r.item)
   if ah then return ah end
   local total, priced, missing = BM.Recipes:MatsCost(r)
-  if priced > 0 and missing == 0 then return total end
+  if priced > 0 and missing == 0 and #r.reagents > 0 then return total end
   return nil
 end
 
@@ -534,7 +534,9 @@ local function FillDetail(d, r)
   d.icon.tex:SetTexture(BM.Recipes:Icon(r))
   d.name:SetText(BM.Recipes:Label(r))
   local src = BM.Recipes:SourceText(r)
-  d.sub:SetText(r.prof.name .. " " .. r.skill .. (src and ("  ·  recipe from " .. src) or ""))
+  d.sub:SetText(r.lock and ("Needs Lockpicking " .. r.skill .. "  ·  you trade the box to the rogue, who opens it and trades it back")
+    or (r.prof.name .. " " .. r.skill .. (src and ("  ·  recipe from " .. src) or "")))
+  for _, h in ipairs(d.heads) do h:SetShown(#r.reagents > 0) end
 
   -- Prices from the last AH scan.
   local total, priced, missing, lines = BM.Recipes:MatsCost(r)
@@ -544,7 +546,7 @@ local function FillDetail(d, r)
   else
     if r.item > 0 then
       local ah = BM.AHScan:LowestPrice(r.item)
-      parts[#parts + 1] = "Item on AH: " .. (ah and U.Money(ah) or "|cffaaaaaanone|r")
+      parts[#parts + 1] = (r.lock and "Lockbox on AH: " or "Item on AH: ") .. (ah and U.Money(ah) or "|cffaaaaaanone|r")
     end
     if #r.reagents > 0 then
       local mats = priced > 0 and U.Money(total) or "|cffaaaaaa?|r"
@@ -581,6 +583,7 @@ local function FillDetail(d, r)
     f.qty:Hide()
     f.info:Show()
     f.info:SetText(string.format("Wants %d.  %s.  %s", l.count,
+      r.lock and "They hand you the box" or
       BM.Store:Option(l) == "N" and "|cffffd000You bring the mats|r" or "They provide the mats",
       l.price > 0 and ("Offers " .. U.Money(l.price) .. " each.") or "Open to bids."))
     f.feeLabel:SetText("Your fee")
@@ -597,7 +600,7 @@ local function FillDetail(d, r)
     f.qty:Show()
     f.info:Hide()
     f.feeLabel:SetText("Fee each")
-    f:SetMatsShown(true)
+    f:SetMatsShown(not r.lock) -- you hand over the box; there are no mats
     f.noteLabel:Show() f.note:Show()
     f.go:SetText(cv.editing and "Save" or "Post request")
     f.back:SetShown(cv.editing ~= nil)
@@ -608,8 +611,8 @@ local function FillDetail(d, r)
       f.hint:SetText("|cffff4040This item is " .. bindWhy .. ": it binds to whoever crafts it, so nobody can make it for you.|r")
     else
       f.go:Enable()
-      f.hint:SetText(f:ProvidesMats()
-        and "Fee each is what you pay the crafter per item. Leave it empty to take bids."
+      f.hint:SetText(r.lock and "Fee each is what you pay the rogue per box. You hand over the box by trade. Leave it empty to take bids."
+        or f:ProvidesMats() and "Fee each is what you pay the crafter per item. Leave it empty to take bids."
         or "Fee each is the whole price per item, mats included. Leave it empty to take bids.")
     end
   end
@@ -714,7 +717,7 @@ function UI:CraftFormSubmit()
   end
   local qty = tonumber(f.qty:GetText()) or 0
   if qty < 1 then return BM:Print("Quantity must be at least 1.") end
-  local opt = f:ProvidesMats() and "P" or "N"
+  local opt = (r.lock or f:ProvidesMats()) and "P" or "N"
   if cv.editing then
     BM.Store:Update(cv.editing.n, qty, fee, f.note:GetText(), "B", opt)
     BM:Print("Updated your request for " .. BM.Recipes:Label(r) .. " x" .. qty .. ".")
@@ -739,6 +742,10 @@ function UI:BidOnRequest(l, fee)
   -- No "buy" or "sell you" in the text: the requester's Inquiries match it by the link.
   local msg = string.format("Hi! I can craft %s x%d for your Black Market request. My fee: %s each (%s).",
     what, l.count, U.MoneyPlain(fee), mats)
+  if r and r.lock then
+    msg = string.format("Hi! I can open your %s x%d for your Black Market request. My fee: %s each.",
+      BM.Recipes:Link(r), l.count, U.MoneyPlain(fee))
+  end
   BM.db.contacts[l.seller] = { key = l.key, time = U.Now() }
   BM.Deliveries:Track(l)
   local x = BM.Negotiations:Find(l.seller, l.n, l.seller)

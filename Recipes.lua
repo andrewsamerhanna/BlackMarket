@@ -67,6 +67,30 @@ local function Unpack(prof, s)
   return r
 end
 
+-- Rogue lockpicking: an unlock service, listed like a profession. The
+-- requester hands over the box, so the "recipe" item is the lockbox itself
+-- and its id is the negative item id (so it can't clash with a spell id).
+-- Skill values are the Classic ones, which Forever guides still list; the
+-- names come from the game.
+Rec.LOCKBOXES = {
+  { 4632, 1, "Ornate Bronze Lockbox" }, { 6354, 1, "Small Locked Chest" },
+  { 4633, 25, "Heavy Bronze Lockbox" }, { 4634, 70, "Iron Lockbox" }, { 6355, 70, "Sturdy Locked Chest" },
+  { 4636, 125, "Strong Iron Lockbox" }, { 4637, 175, "Steel Lockbox" }, { 13875, 175, "Ironbound Locked Chest" },
+  { 4638, 225, "Reinforced Steel Lockbox" }, { 5758, 225, "Mithril Lockbox" }, { 5759, 225, "Thorium Lockbox" },
+  { 5760, 225, "Eternium Lockbox" }, { 13918, 250, "Reinforced Locked Chest" },
+}
+
+local function LoadLockpicking()
+  local prof = { id = 633, name = "Lockpicking (Rogue)", lock = true, recipes = {} }
+  for _, b in ipairs(Rec.LOCKBOXES) do
+    local r = { spell = -b[1], item = b[1], skill = b[2], src = "", name = b[3], prof = prof,
+      reagents = {}, lock = true, lname = b[3]:lower() }
+    prof.recipes[#prof.recipes + 1] = r
+    bySpell[r.spell] = r
+  end
+  profs[#profs + 1] = prof
+end
+
 local function Load()
   if profs then return end
   profs, bySpell, byItem = {}, {}, {}
@@ -85,6 +109,7 @@ local function Load()
     end
     profs[#profs + 1] = prof
   end
+  LoadLockpicking()
 end
 
 function Rec:Professions() Load() return profs end
@@ -102,7 +127,9 @@ end
 function Rec:Group(r)
   if r.group then return r.group end
   local g
-  if r.item == 0 then
+  if r.lock then
+    g = "Lockboxes"
+  elseif r.item == 0 then
     g = ENCHANT_SLOT[r.slot or ""]
     if not g then
       local word = r.name:match("^Enchant (.-) %- ")
@@ -244,6 +271,10 @@ end
 
 -- Coloured name: the crafted item's name and quality once loaded, else the recipe name.
 function Rec:Label(r)
+  if r.lock then
+    local name = BM.Store:ItemName(r.item)
+    return "|cffffd000Unlock:|r " .. (name or r.name)
+  end
   if r.item > 0 then
     local name, quality = BM.Store:ItemName(r.item)
     local color = ITEM_QUALITY_COLORS and quality and ITEM_QUALITY_COLORS[quality]

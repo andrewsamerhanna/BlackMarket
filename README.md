@@ -88,6 +88,15 @@ The window works like the auction house.
   requests are in *My Listings > As Buyer*; *Edit* reopens the recipe with your
   request filled in, and *Filled* takes it down.
 
+  **Lockboxes:** the last entry, *Lockpicking (Rogue) > Lockboxes*, lists the
+  lockboxes a rogue can open for you, with the Lockpicking skill each needs (the
+  Classic values, which Forever guides still list): Ornate Bronze (1), Small Locked
+  Chest (1), Heavy Bronze (25), Iron (70), Sturdy Locked Chest (70), Strong Iron
+  (125), Steel (175), Ironbound Locked Chest (175), Reinforced Steel, Mithril,
+  Thorium and Eternium (225) and Reinforced Locked Chest (250). Pick one, set how
+  many and your fee per box, and post; rogues bid the same way crafters do. You
+  trade the box to the rogue, who opens it and trades it back.
+
   The Post tab is for selling now. Picking *I'm requesting it* there jumps to the
   item's recipe under Requests, if a profession makes it. Requests made with older
   versions can still be edited and cancelled from My Listings.
