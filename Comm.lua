@@ -223,13 +223,20 @@ local REFUSAL_PATTERNS = {
 ----------------------------------------------------------------------
 -- Receiving
 ----------------------------------------------------------------------
+-- Self-probes: "P^nonce" on the channel, "I^nonce" on guild. Only we know
+-- the nonce, so whoever it arrives "from" is how others see our name.
 local function Deliver(body, dist, sender)
-  if body:sub(1, 2) == "P^" then
-    if sender == BM:Me() and dist == "CHANNEL" and body == "P^" .. tostring(probeNonce) then
-      Comm.channelState = "ok"
-      channelBackoff = 0
-      BM:Debug("channel probe echoed, channel sync on")
-      BM:Fire("SYNC_STATE", "ok")
+  local kind = body:sub(1, 2)
+  if kind == "P^" or kind == "I^" then
+    if body:sub(3) == tostring(probeNonce) then
+      BM:SetWireName(sender)
+      if kind == "P^" and dist == "CHANNEL" then
+        Comm.probeEchoAt = GetTime_()
+        Comm.channelState = "ok"
+        channelBackoff = 0
+        BM:Debug("channel probe echoed, channel sync on")
+        BM:Fire("SYNC_STATE", "ok")
+      end
     end
     return
   end
@@ -238,8 +245,11 @@ local function Deliver(body, dist, sender)
   BM.Sync:OnMessage(body, dist, sender)
 end
 
+local recentRaw = {}
 function Comm:OnAddonMessage(prefix, text, dist, sender)
   if prefix ~= self.PREFIX then return end
+  table.insert(recentRaw, 1, string.format("%s from '%s' %s", dist, tostring(sender), text:sub(1, 12)))
+  recentRaw[7] = nil
   sender = BM.NormalizeName(sender)
   if not sender or #text < 1 then return end
   local tag = text:sub(1, 1)
@@ -297,9 +307,10 @@ function Comm:Probe()
     return
   end
   self.channelState = "probing"
-  probeNonce = math.random(100000, 999999)
+  self.probeSentAt = GetTime_()
   local id = self:ChannelId()
   local ok, res = pcall(C_ChatInfo.SendAddonMessage, self.PREFIX, "SP^" .. probeNonce, "CHANNEL", id)
+  self.probeResult = ok and tostring(res) or ("error: " .. tostring(res))
   if not IsSuccess(ok, res) then
     self.channelState = "blocked"
   end
@@ -342,8 +353,26 @@ function Comm:JoinChannel()
   self:TryJoin(1)
 end
 
+function Comm:PrintDiagnostics()
+  local now = GetTime_()
+  BM:Print("UnitName: '" .. tostring(UnitName("player")) .. "', addon name for you: '" .. tostring(BM:Me()) .. "'")
+  BM:Print("Channel: " .. tostring(self.channelName) .. " id " .. self:ChannelId() .. ", state " .. self.channelState
+    .. (self.probeSentAt and string.format(", probe sent %ds ago (result %s)", now - self.probeSentAt, tostring(self.probeResult)) or ", no probe yet")
+    .. (self.probeEchoAt and string.format(", echo after %.1fs", self.probeEchoAt - self.probeSentAt) or ", no echo"))
+  BM:Print("Backoff: " .. math.max(0, math.floor(channelNextOK - now)) .. "s. Queued: " .. #queues[1] .. "+" .. #queues[2]
+    .. ". Trial: " .. tostring(BM.isTrial) .. ". Guild: " .. tostring(IsInGuild and IsInGuild()))
+  local peers = self:RecentPeers(3600, 5)
+  BM:Print("Peers this hour: " .. (#peers > 0 and table.concat(peers, ", ") or "none"))
+  for i, line in ipairs(recentRaw) do BM:Print("Last received " .. i .. ": " .. line) end
+end
+
 function Comm:Init()
   C_ChatInfo.RegisterAddonMessagePrefix(self.PREFIX)
+  probeNonce = math.random(100000, 999999)
+  -- Learn our wire name from the guild echo too, in case the channel is refused.
+  C_Timer.After(5, function()
+    if IsInGuild and IsInGuild() then Comm:Send("GUILD", nil, "I^" .. probeNonce, 1) end
+  end)
   lastRefill = GetTime_()
   BM:RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, text, dist, sender)
     Comm:OnAddonMessage(prefix, text, dist, sender)

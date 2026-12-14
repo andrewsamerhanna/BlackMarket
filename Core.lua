@@ -41,9 +41,37 @@ function BM.NormalizeName(name)
   return (name:gsub("%-.*$", ""))
 end
 
+-- Our name as other players' clients see it in addon messages. Normally
+-- that's UnitName("player"), but WoW Forever's surname names may arrive in a
+-- different form, so Comm learns the real one from the echo of a message we
+-- sent ourselves (see Comm:LearnWireName) and it's remembered per character.
 function BM:Me()
-  if not self.me then self.me = BM.NormalizeName(UnitName("player")) end
+  if not self.me then
+    local unit = BM.NormalizeName(UnitName("player"))
+    self.me = (self.db and self.db.wireNames and self.db.wireNames[unit]) or unit
+  end
   return self.me
+end
+
+function BM:SetWireName(name)
+  local unit = BM.NormalizeName(UnitName("player"))
+  local old = self:Me()
+  if not name or name == old then return end
+  self.db.wireNames[unit] = name
+  self.me = name
+  self.db.peers[name] = nil -- we may have counted our own echoes as a peer
+  -- Move our own listings to the new key so peers see them as ours.
+  local sellers = self.db.sellers
+  if sellers[old] and not sellers[name] then
+    sellers[name] = sellers[old]
+    for n, l in pairs(sellers[name].listings) do
+      l.seller, l.key = name, name .. "#" .. n
+    end
+    sellers[old] = nil
+    BM.Store:Init()
+    BM.Store:RefreshOwnListings(true)
+  end
+  BM:Debug("other players see us as '" .. name .. "' (UnitName gives '" .. tostring(unit) .. "')")
 end
 
 ----------------------------------------------------------------------
@@ -83,6 +111,7 @@ local function InitDB()
   db.peers = db.peers or {}       -- [name] = lastHeardTime, used for whisper fallback
   db.contacts = db.contacts or {} -- [name] = { key = listingKey, time } listings we whispered about
   db.history = db.history or {}   -- our removed listings: { itemID, count, price, side, reason, time }
+  db.wireNames = db.wireNames or {} -- [UnitName] = name as it arrives in addon messages
   db.bank = db.bank or {}         -- [character] = { [itemID] = count } as of the last bank visit
   -- Future migrations go here: if db.schema < 2 then ... db.schema = 2 end
   BM.db = db
@@ -178,6 +207,8 @@ SlashCmdList.BLACKMARKET = function(msg)
     local s = BM.Store:Stats()
     BM:Print(string.format("%d listings from %d sellers cached (%d yours).", s.listings, s.sellers, s.mine))
     BM:Print("Sync: " .. BM.Comm:StatusText() .. ", peers heard in the last hour: " .. BM.Comm:RecentPeerCount())
+  elseif cmd == "diag" then
+    BM.Comm:PrintDiagnostics()
   elseif cmd == "sync" then
     BM.Sync:BroadcastHello(true)
     BM.Sync:BroadcastDigest(true)
@@ -195,6 +226,7 @@ SlashCmdList.BLACKMARKET = function(msg)
     BM:Print("/bm  open the board")
     BM:Print("/bm status  cache and sync state")
     BM:Print("/bm sync  ask peers for updates now")
+    BM:Print("/bm diag  sync diagnostics to send to the developer")
     BM:Print("/bm channel on|off  use the hidden sync channel")
     BM:Print("/bm wipe  forget other players' listings")
     BM:Print("/bm debug  toggle debug output")

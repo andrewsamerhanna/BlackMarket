@@ -68,7 +68,7 @@ end
 
 function Client.new(name, opts)
   opts = opts or {}
-  local c = setmetatable({ name = name, online = false, handlers = {}, guild = opts.guild, printed = {} }, Client)
+  local c = setmetatable({ name = name, wire = opts.wire or name, online = false, handlers = {}, guild = opts.guild, printed = {} }, Client)
   c.savedDB = opts.db
   return c
 end
@@ -175,14 +175,14 @@ function Client:buildEnv()
         local members
         for _, m in pairs(channels) do if m[c.name] then members = m end end
         for n in pairs(members or {}) do
-          if clients[n] and clients[n].online then deliver(clients[n], prefix, text, dist, c.name) end
+          if clients[n] and clients[n].online then deliver(clients[n], prefix, text, dist, c.wire) end
         end
       elseif dist == "WHISPER" then
         local to = clients[target]
-        if to and to.online then deliver(to, prefix, text, dist, c.name) end
+        if to and to.online then deliver(to, prefix, text, dist, c.wire) end
       elseif dist == "GUILD" then
         for n, o in pairs(clients) do
-          if o.online and o.guild == c.guild then deliver(o, prefix, text, dist, c.name) end
+          if o.online and o.guild == c.guild then deliver(o, prefix, text, dist, c.wire) end
         end
       end
       return 0
@@ -193,6 +193,7 @@ end
 
 function Client:login()
   clients[self.name] = self
+  clients[self.wire] = self
   self.session = (self.session or 0) + 1
   self.eventFrame, self.onEvent = nil, nil
   local env = self:buildEnv()
@@ -428,6 +429,17 @@ T:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
 T:fire("TRADE_CLOSED")
 local h = T.env.BlackMarketDB.history
 check(T.BM.Store:GetSeller(T.name).listings[tr.n].deleted and h[#h].reason == "sold", "completed trade with the buyer marks it sold")
+
+print("11. Our name arrives in a different form than UnitName (surnames)")
+local Gw = Client.new("Gwen", { wire = "Gwen Ashby" })
+Gw:login()
+local gl = Gw:post(4306, 20, 800) -- posted before the addon learns its wire name
+advance(60)
+check(Gw.BM:Me() == "Gwen Ashby", "addon learns its own name from the probe echo")
+local seen = V.BM.Store:GetSeller("Gwen Ashby")
+check(seen and seen.listings[gl.n] and seen.listings[gl.n].verified, "others hold Gwen's listing under her real name, verified")
+check(not V.BM.Store:GetSeller("Gwen"), "no stale copy under the short name")
+check(not Gw.env.BlackMarketDB.peers["Gwen Ashby"], "own echoes aren't counted as a peer")
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",
