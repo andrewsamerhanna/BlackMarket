@@ -9,7 +9,10 @@
 -- Listing fields (also the wire order, see FIELDS):
 --   seller, n (per-seller id), seq, kind ("trade" now; "craft" in v1.0),
 --   side ("S" sell / "B" buy), itemID, count, price (copper per unit),
---   created, updated (server time), note, deleted
+--   created, updated (server time), note, deleted,
+--   status ("" active / "P" pending), pendingUntil (server time)
+-- A pending listing is shown as "Pending" until pendingUntil, then counts as
+-- active again on every client without anyone sending anything.
 -- Unknown trailing fields from newer clients are kept in `extra` and relayed
 -- unchanged, so old clients can carry new listing kinds.
 local _, BM = ...
@@ -17,7 +20,8 @@ local U = BM.Util
 local Store = {}
 BM.Store = Store
 
-Store.FIELDS = { "seller", "n", "seq", "kind", "side", "itemID", "count", "price", "created", "updated", "note", "deleted" }
+Store.FIELDS = { "seller", "n", "seq", "kind", "side", "itemID", "count", "price", "created", "updated", "note", "deleted", "status", "pendingUntil" }
+Store.PENDING_SECONDS = 24 * 3600
 Store.KNOWN_KINDS = { trade = true }
 Store.BUCKETS = 16
 
@@ -67,8 +71,9 @@ end
 ----------------------------------------------------------------------
 function Store:ToWire(l)
   local out = {}
-  for i, f in ipairs(self.FIELDS) do out[i] = l[f] end
-  out[#self.FIELDS] = l.deleted and 1 or 0
+  for i, f in ipairs(self.FIELDS) do
+    if f == "deleted" then out[i] = l.deleted and 1 or 0 else out[i] = l[f] or "" end
+  end
   if l.extra then
     for _, v in ipairs(l.extra) do out[#out + 1] = v end
   end
@@ -95,6 +100,9 @@ function Store:FromWire(fields, start)
   l.created = U.ToInt(l.created, 0)
   l.updated = U.ToInt(l.updated, l.created)
   l.deleted = l.deleted == "1"
+  l.status = (l.status == "P") and "P" or ""
+  l.pendingUntil = U.ToInt(l.pendingUntil, 0)
+  if l.pendingUntil > U.Now() + Store.PENDING_SECONDS + 600 then l.pendingUntil = U.Now() + Store.PENDING_SECONDS end
   l.note = CleanNote(l.note)
   if not l.seller or not l.n or not l.seq or l.n < 1 or l.seq < 1 then return nil end
   if l.kind == nil or l.kind == "" then return nil end
@@ -179,7 +187,7 @@ function Store:Post(itemID, count, price, side, note, kind)
   local l = {
     seller = BM:Me(), n = n, seq = seq, kind = kind or "trade", side = side or "S",
     itemID = itemID, count = count, price = price, created = now, updated = now,
-    note = CleanNote(note), deleted = false, verified = true,
+    note = CleanNote(note), deleted = false, verified = true, status = "", pendingUntil = 0,
   }
   l.key = l.seller .. "#" .. n
   s.listings[n] = l
@@ -189,18 +197,27 @@ function Store:Post(itemID, count, price, side, note, kind)
   return l
 end
 
-function Store:Remove(n)
+-- reason: "sold", "cancelled", or an auto-cancel reason such as "mailed".
+-- Kept in a local history for the seller (v2.0 bot detection will want it).
+function Store:Remove(n, reason)
   local s = self:GetSeller(BM:Me())
   local l = s and s.listings[n]
   if not l or l.deleted then return nil end
+  local hist = BM.db.history
+  hist[#hist + 1] = { itemID = l.itemID, count = l.count, price = l.price, side = l.side,
+    reason = reason or "cancelled", time = U.Now() }
+  while #hist > 500 do table.remove(hist, 1) end
   local _, seq = self:NextSeq()
   l.seq, l.updated, l.deleted, l.note = seq, U.Now(), true, ""
+  l.status, l.pendingUntil = "", 0
   Invalidate()
   BM:Fire("LISTING_CHANGED", l, false, l.seller)
   return l
 end
 
-function Store:Update(n, count, price, note)
+-- Edit (relist) one of our listings. Any field left nil is kept. Editing
+-- clears a pending mark, since the deal it was held for is off.
+function Store:Update(n, count, price, note, side)
   local s = self:GetSeller(BM:Me())
   local l = s and s.listings[n]
   if not l or l.deleted then return nil end
@@ -209,9 +226,42 @@ function Store:Update(n, count, price, note)
   if count then l.count = count end
   if price then l.price = price end
   if note then l.note = CleanNote(note) end
+  if side then l.side = side end
+  l.status, l.pendingUntil = "", 0
   Invalidate()
   BM:Fire("LISTING_CHANGED", l, false, l.seller)
   return l
+end
+
+-- Hold a listing for a buyer for up to 24 hours (on=true) or release it.
+function Store:SetPending(n, on)
+  local s = self:GetSeller(BM:Me())
+  local l = s and s.listings[n]
+  if not l or l.deleted then return nil end
+  local _, seq = self:NextSeq()
+  l.seq, l.updated = seq, U.Now()
+  if on then
+    l.status, l.pendingUntil = "P", U.Now() + self.PENDING_SECONDS
+  else
+    l.status, l.pendingUntil = "", 0
+  end
+  Invalidate()
+  BM:Fire("LISTING_CHANGED", l, false, l.seller)
+  return l
+end
+
+function Store:IsPending(l)
+  return l.status == "P" and (l.pendingUntil or 0) > U.Now()
+end
+
+-- Our live listings for one item, oldest first.
+function Store:OwnListingsForItem(itemID)
+  local out = {}
+  for _, l in ipairs(self:ListingsFor(BM:Me())) do
+    if l.itemID == itemID then out[#out + 1] = l end
+  end
+  table.sort(out, function(a, b) return a.created < b.created end)
+  return out
 end
 
 -- Re-stamp our live listings so relays see them as fresh. This is what lets
@@ -321,7 +371,10 @@ function Store:Query(filter)
     end
   end
   local sort = filter.sort or "updated"
+  local pend = {}
+  for _, l in ipairs(out) do pend[l] = self:IsPending(l) end
   table.sort(out, function(a, b)
+    if pend[a] ~= pend[b] then return pend[b] end -- pending listings sink to the bottom
     if sort == "price" and a.price ~= b.price then return a.price < b.price end
     if a.updated ~= b.updated then return a.updated > b.updated end
     return a.key < b.key
