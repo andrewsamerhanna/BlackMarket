@@ -67,8 +67,12 @@ The window works like the auction house.
   To ask for it, set the quantity, the *Fee each*, whether you'll provide the mats
   or the crafter brings them, an optional note, and click *Post request*. With mats
   provided the fee starts empty; without, it starts at the item's AH price (or the
-  mats cost). Leave the fee empty to take bids. Items that bind on pickup can't be
-  requested, since they bind to whoever crafts them. Below the recipe are the open
+  mats cost). Leave the fee empty to take bids. Only things that can change hands are
+  listed: recipes whose item binds on pickup are left out, since the item binds to
+  whoever crafts it. Bind on Equip items, items that don't bind (potions, trade
+  goods) and enchants stay. The addon learns each item's binding from the game in
+  the background the first time you open Requests (about a minute) and remembers it,
+  so a few bind on pickup recipes may show until then. Below the recipe are the open
   requests for it (or for the whole profession or slot you picked).
 
   Crafters click *Bid* on a request, set their fee and click *Send bid*. That

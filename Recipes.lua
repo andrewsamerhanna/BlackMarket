@@ -9,6 +9,13 @@
 -- always matches the game (Waist, Chest, Potion, Parts...). Enchants make no
 -- item and are grouped by the gear they enchant.
 --
+-- Only tradeable results are listed: a crafted item that binds on pickup
+-- binds to the crafter and can't be handed over, so it's left out of the
+-- tree. Bind type needs the item loaded from the server, so it's learned in
+-- the background the first time the tree is built and kept in
+-- BlackMarketDB.binds; until an item is known it's shown. Enchants and items
+-- that don't bind (potions, trade goods) stay, as does Bind on Equip.
+--
 -- A craft request is a listing with kind "craft", side "B", itemID = the
 -- crafted item (0 for enchants), and extra[2] = the recipe's spell id.
 local _, BM = ...
@@ -83,10 +90,11 @@ end
 function Rec:Professions() Load() return profs end
 function Rec:Get(spell) Load() return spell and bySpell[tonumber(spell)] end
 function Rec:ForItem(itemID) Load() return byItem[itemID] end
+-- Recipes listed in the tree (tradeable results).
 function Rec:Count()
   Load()
   local n = 0
-  for _ in pairs(bySpell) do n = n + 1 end
+  for _, r in pairs(bySpell) do if self:Tradeable(r) then n = n + 1 end end
   return n
 end
 
@@ -120,6 +128,67 @@ function Rec:Group(r)
   return g
 end
 
+----------------------------------------------------------------------
+-- Bind types of crafted items
+----------------------------------------------------------------------
+local BOP = { [1] = true, [4] = true, [7] = true, [8] = true } -- on pickup, quest, account bound
+local warming
+
+local function Binds() return BM.db and BM.db.binds or {} end
+
+-- Bind type of r's item from the cache or the client; nil while not loaded.
+local function BindType(r)
+  local cache = Binds()
+  local b = cache[r.item]
+  if b then return b end
+  local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not info then return nil end
+  local name, _, _, _, _, _, _, _, _, _, _, _, _, bindType = info(r.item)
+  if name and bindType then
+    cache[r.item] = bindType
+    return bindType
+  end
+  if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(r.item) end
+  return nil
+end
+
+-- Can the result go to another player? Enchants always; items unless they
+-- bind on pickup. Unknown yet counts as yes.
+function Rec:Tradeable(r)
+  if r.item == 0 then return true end
+  return not BOP[BindType(r) or 0]
+end
+
+-- Ask the client for every crafted item it hasn't told us the bind type of,
+-- a batch at a time, then refresh the window. Runs once per session.
+function Rec:WarmBinds()
+  if warming then return end
+  warming = true
+  Load()
+  local todo = {}
+  for _, p in ipairs(profs) do
+    for _, r in ipairs(p.recipes) do
+      if r.item > 0 and not Binds()[r.item] then todo[#todo + 1] = r end
+    end
+  end
+  if #todo == 0 then return end
+  local i, passes = 1, 0
+  local ticker
+  ticker = C_Timer.NewTicker(1, function()
+    local left = {}
+    for j = i, math.min(#todo, i + 59) do BindType(todo[j]) end
+    i = i + 60
+    if i > #todo then
+      -- One more sweep picks up items that arrived late; then stop.
+      for _, r in ipairs(todo) do if not BindType(r) then left[#left + 1] = r end end
+      passes = passes + 1
+      todo, i = left, 1
+      if #todo == 0 or passes >= 3 then ticker:Cancel() end
+      BM:Fire("RECIPE_BINDS")
+    end
+  end)
+end
+
 -- Profession tree: { { prof, groups = { { name, recipes = {...} }, ... } }, ... }
 -- Groups follow the slot order, then the rest alphabetically; recipes by
 -- required skill, then name. Built once.
@@ -127,6 +196,7 @@ local tree
 function Rec:Tree()
   if tree then return tree end
   Load()
+  self:WarmBinds()
   tree = {}
   for _, p in ipairs(profs) do
     local groups, index = {}, {}

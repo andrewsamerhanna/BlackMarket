@@ -84,6 +84,7 @@ local function TreeEntries(counts)
   local text = W.state.text ~= "" and W.state.text:lower() or nil
   local out = { { all = true, depth = 0, count = counts.total } }
   local function keep(r)
+    if not BM.Recipes:Tradeable(r) then return false end -- binds on pickup: can't be handed over
     if text and not r.lname:find(text, 1, true) then return false end
     if cv.onlyRequested and not counts.spell[r.spell] then return false end
     return true
@@ -758,3 +759,5 @@ function UI:EditCraft(l)
   f.matsB:SetChecked(not provides)
   UI:Refresh()
 end
+
+BM:On("RECIPE_BINDS", function() UI:QueueRefresh() end)

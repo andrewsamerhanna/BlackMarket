@@ -1000,6 +1000,23 @@ Rq:fire("CHAT_MSG_WHISPER", "I can do |cff71d5ff|Hspell:13626:0|h[Enchant Chest 
 local ebids = Rq.BM.Inquiries:List(el)
 check(#ebids == 1 and ebids[1].name == "Dax Moor", "a whisper linking the enchant counts as a contact on the enchant request")
 
+-- Make one crafted item bind on pickup.
+local bopRecipe
+for _, t in ipairs(Rec:Tree()) do
+  if t.prof.name == "Blacksmithing" then bopRecipe = t.groups[1].recipes[1] end
+end
+BOP_ITEMS[bopRecipe.item] = true
+Rq.env.BlackMarketDB.binds[bopRecipe.item] = nil
+check(not Rec:Tradeable(bopRecipe) and Rec:Tradeable(belt) and Rec:Tradeable(ench),
+  "bind on pickup crafts are left out; bind on equip, unbound items and enchants stay")
+check(Rq.env.BlackMarketDB.binds[4246] ~= nil or Rec:Tradeable(belt), "bind types are cached")
+advance(120)
+local unknown = 0
+for _, p in ipairs(Rec:Professions()) do
+  for _, r in ipairs(p.recipes) do if r.item > 0 and not Rq.env.BlackMarketDB.binds[r.item] then unknown = unknown + 1 end end
+end
+check(unknown == 0, "bind types are learned in the background for every crafted item")
+
 local craft_ok, craft_err = pcall(function()
   local UI = Rq.BM.UI
   UI:Open("browse")

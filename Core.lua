@@ -117,6 +117,7 @@ local function InitDB()
   db.deliveries = db.deliveries or {} -- [listing key] = deals we started with Contact (Deliveries tab)
   db.ah = db.ah or {}             -- last auction house scan: prices, scannedAt, items, listings, lastReplicate
   db.ah.prices = db.ah.prices or {} -- [itemID] = lowest buyout per unit (copper)
+  db.binds = db.binds or {}         -- [crafted itemID] = bind type, learned from the client (Recipes.lua)
   -- Future migrations go here: if db.schema < 2 then ... db.schema = 2 end
   BM.db = db
 end
