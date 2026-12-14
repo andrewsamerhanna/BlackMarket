@@ -185,16 +185,19 @@ function Inv:Warn(context, itemID, count)
   local key = context .. itemID
   local listed, held = ListedTotal(itemID), self:HeldCount(itemID)
   local left = held - count
-  if left >= listed then warned[key] = nil return end
+  local sale = context == "trade" and self:SaleListingFor(tradePartner, itemID)
+  -- A trade to the buyer who asked always changes the listing, so say so.
+  if left >= listed and not sale then warned[key] = nil return end
   if warned[key] == count then return end
   warned[key] = count
   local words = CONTEXT_WORDS[context]
   local after = math.max(0, left)
   local msg
-  if context == "trade" and tradePartner and BM.db.contacts[tradePartner]
-    and BM.db.contacts[tradePartner].key == l.key then
-    msg = string.format("%s x%d is your listing for %s.\n\nCompleting this trade marks your listing as sold.",
-      ItemText(itemID), count, tradePartner)
+  if sale then
+    local sold = math.min(count, sale.count)
+    msg = string.format("%s contacted you about your listing of %s.\n\nCompleting this trade %s.",
+      tradePartner, ItemText(itemID), sold >= sale.count and "marks your listing as sold"
+        or string.format("counts %d as sold; your listing drops to %d", sold, sale.count - sold))
   else
     msg = string.format("You're about to %s %d of %s. You have %d and %d %s listed on the Black Market.\n\n%s",
       words[1], count, ItemText(itemID), held, listed, listed == 1 and "is" or "are",
@@ -234,47 +237,74 @@ end
 -- Compare what we hold with what we listed and shrink listings that now
 -- promise more than we have. Only reacts to items leaving: listing more than
 -- you carry (e.g. some are on an alt) is fine until your count drops.
+-- Our for-sale listing of this item that `partner` contacted us about (most
+-- recent contact wins), or nil. Contacts come from Inquiries (their whisper
+-- linked the item); db.contacts covers the older single-contact record.
+function Inv:SaleListingFor(partner, itemID)
+  if not partner then return nil end
+  local best, bestAt
+  for _, l in ipairs(OwnSellListings(itemID)) do
+    for _, c in ipairs(BM.Inquiries and BM.Inquiries:List(l) or {}) do
+      if c.name == partner and (not bestAt or c.last > bestAt) then best, bestAt = l, c.last end
+    end
+    local old = BM.db.contacts[partner]
+    if not best and old and old.key == l.key then best = l end
+  end
+  return best
+end
+
+local function Report(itemID, old, new, cut, reason, partner)
+  local item = ItemText(itemID)
+  if partner and new < 1 then
+    BM:Print(string.format("Marked your listing of %s x%d as sold to %s.", item, old, partner))
+  elseif partner then
+    BM:Print(string.format("Sold %d of %s to %s. Your listing now shows %d.", cut, item, partner, new))
+  elseif new < 1 then
+    BM:Print(string.format("Removed your listing of %s: you have none left (%s).", item, reason))
+  else
+    BM:Print(string.format("Your listing of %s now shows %d (was %d): %d %s.", item, new, old, cut, reason))
+  end
+end
+
 function Inv:Reconcile(itemID)
   if GetCursorInfo and GetCursorInfo() == "item" then return end -- mid-move or split; wait
   local held = self:HeldCount(itemID)
   local before = lastHeld[itemID]
   lastHeld[itemID] = held
   if not before or held >= before then return end
+  local context = Context()
+
+  -- A trade to the player who contacted us about the listing is a sale of
+  -- what we traded them, even when we had enough unlisted to cover it.
+  if context == "trade" then
+    local partner = recent.partner or tradePartner
+    local sale = self:SaleListingFor(partner, itemID)
+    if sale then
+      local old = sale.count
+      local cut = math.min(old, before - held)
+      BM.Store:Shrink(sale.n, old - cut, "sold")
+      if old - cut < 1 and BM.db.contacts[partner] and BM.db.contacts[partner].key == sale.key then
+        BM.db.contacts[partner] = nil
+      end
+      Report(itemID, old, old - cut, cut, "sold", partner)
+    end
+  end
+
+  -- Anything still listed beyond what we hold shrinks, newest listings first.
   local listings = OwnSellListings(itemID)
   local listed = 0
   for _, l in ipairs(listings) do listed = listed + l.count end
   local excess = listed - held
   if excess <= 0 then return end
-
-  local context = Context()
-  local partner = context == "trade" and (recent.partner or tradePartner)
-  local contact = partner and BM.db.contacts[partner]
-  -- The listing the trade partner asked about is cut first and counts as sold;
-  -- after that, newest listings shrink first.
-  table.sort(listings, function(a, b)
-    local ac, bc = contact and contact.key == a.key, contact and contact.key == b.key
-    if ac ~= bc then return ac end
-    return a.created > b.created
-  end)
+  table.sort(listings, function(a, b) return a.created > b.created end)
+  local reason = CONTEXT_WORDS[context][2]
   for _, l in ipairs(listings) do
     if excess <= 0 then break end
     local cut = math.min(l.count, excess)
     excess = excess - cut
     local old = l.count
-    local sold = contact and contact.key == l.key
-    local reason = sold and "sold" or CONTEXT_WORDS[context][2]
     BM.Store:Shrink(l.n, old - cut, reason)
-    if sold and old - cut < 1 then BM.db.contacts[partner] = nil end
-    local item = ItemText(itemID)
-    if sold and old - cut < 1 then
-      BM:Print(string.format("Marked %s x%d as sold to %s.", item, old, partner))
-    elseif sold then
-      BM:Print(string.format("Sold %d of %s to %s. Your listing now shows %d.", cut, item, partner, old - cut))
-    elseif old - cut < 1 then
-      BM:Print(string.format("Removed your listing of %s: you have none left (%s).", item, reason))
-    else
-      BM:Print(string.format("Your listing of %s now shows %d (was %d): %d %s.", item, old - cut, old, cut, reason))
-    end
+    Report(itemID, old, old - cut, cut, reason)
   end
 end
 

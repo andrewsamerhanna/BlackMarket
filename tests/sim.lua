@@ -774,6 +774,45 @@ advance(30)
 local ui14_ok, ui14_err = pcall(function() Qu.BM.UI:Open("browse") Qu.BM.UI:Refresh() end)
 check(ui14_ok, "Browse colours names without errors" .. (ui14_ok and "" or (": " .. tostring(ui14_err))))
 
+print("15. Trading the player who contacted you is a sale, even with stock to spare")
+local Tr = Client.new("Tess")
+Tr:login()
+Tr.bags[2796] = 30
+Tr:fire("BAG_UPDATE_DELAYED")
+local tl15 = Tr:post(2796, 10, 25)
+Tr:fire("CHAT_MSG_WHISPER", "Hi! I'd like to buy |cffffffff|Hitem:2796::::::::60:::::|h[Item2796]|h|r x10 at 25c each, from your Black Market listing.", "Zed Buyer")
+Tr.env.UnitName = function(u) if u == "player" then return "Tess" elseif u == "NPC" then return "Zed Buyer" end end
+Tr:fire("TRADE_SHOW")
+Tr.tradeSlots[1], Tr.tradeCounts[1] = 2796, 4
+Tr:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+local TW = Tr.BM.Inventory.warnings
+check(#TW == 1 and TW[1]:find("counts 4 as sold; your listing drops to 6"), "trading the buyer says it counts as a sale, even with 20 unlisted")
+Tr:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
+Tr:fire("TRADE_CLOSED")
+Tr.bags[2796] = 26
+Tr:fire("BAG_UPDATE_DELAYED")
+local own15 = Tr.BM.Store:GetSeller("Tess").listings[tl15.n]
+local h15 = Tr.env.BlackMarketDB.history
+check(own15.count == 6 and h15[#h15].reason == "sold" and h15[#h15].count == 4, "4 traded to the buyer: 4 sold, listing shows 6")
+Tr:fire("TRADE_SHOW")
+Tr.tradeSlots[1], Tr.tradeCounts[1] = 2796, 6
+Tr:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+Tr:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
+Tr:fire("TRADE_CLOSED")
+Tr.bags[2796] = 20
+Tr:fire("BAG_UPDATE_DELAYED")
+check(own15.deleted and h15[#h15].reason == "sold", "trading the rest marks the listing sold")
+Tr.env.UnitName = function(u) if u == "player" then return "Tess" elseif u == "NPC" then return "Someone Else" end end
+local tl15b = Tr:post(2796, 5, 25)
+Tr:fire("TRADE_SHOW")
+Tr.tradeSlots[1], Tr.tradeCounts[1] = 2796, 4
+Tr:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+Tr:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
+Tr:fire("TRADE_CLOSED")
+Tr.bags[2796] = 16
+Tr:fire("BAG_UPDATE_DELAYED")
+check(Tr.BM.Store:GetSeller("Tess").listings[tl15b.n].count == 5, "trading someone else with stock to spare leaves the listing alone")
+
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",
   net.sent, net.bytes, net.maxLen, net.byDist.CHANNEL or 0, net.byDist.WHISPER or 0, net.byDist.GUILD or 0))

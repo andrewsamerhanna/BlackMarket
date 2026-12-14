@@ -75,8 +75,9 @@ Listings follow what you actually hold, so nobody contacts you about something y
 no longer have. When listed items leave your bags and bank and you're left with fewer
 than you listed, the listing drops to what you have left, and is removed at zero.
 List 105 Light Leather, use or vendor 26, and the listing shows 79. This covers
-using, destroying, mailing, trading, auctioning and vendoring. If you trade to the
-player who contacted you about the listing, that part is recorded as sold. Listings
+using, destroying, mailing, trading, auctioning and vendoring. Trading to a
+player who contacted you about the listing always counts what you traded them as
+sold, even if you had enough unlisted to cover it. Listings
 never grow back by themselves: use *Edit* if you get more.
 
 Losing items you didn't list changes nothing (hold 200, list 100, use 50: still 100).
