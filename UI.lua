@@ -395,7 +395,8 @@ end
 -- Our own small multi-select dropdown. Blizzard's UIDropDownMenu is shared by
 -- the whole UI and is a well known source of taint, so we don't touch it.
 -- Ticking rarities adds them to the set; "Any rarity" clears it. The menu
--- stays open while ticking and closes on a second click of the button.
+-- stays open while ticking and closes on a second click of the button or a
+-- click anywhere else.
 -- onChange(set) gets the new set (nil when empty).
 local function Dropdown(parent, width, options, getSet, onChange)
   local d = Button(parent, "", width, 22, true)
@@ -443,6 +444,14 @@ local function Dropdown(parent, width, options, getSet, onChange)
   end
   d:SetScript("OnClick", function() Update() menu:SetShown(not menu:IsShown()) end)
   d:SetScript("OnHide", function() menu:Hide() end)
+  -- Close on a click anywhere outside the menu and its button. Polled while
+  -- open, so it needs no event that this client might not have.
+  menu:SetScript("OnUpdate", function(self)
+    if (IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton"))
+      and not self:IsMouseOver() and not d:IsMouseOver() then
+      self:Hide()
+    end
+  end)
   d.menu = menu
   return d
 end
