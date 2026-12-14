@@ -1144,7 +1144,11 @@ function UI:Build()
   frame = CreateFrame("Frame", "BlackMarketFrame", UIParent, "BasicFrameTemplateWithInset")
   frame:SetSize(WIDTH, HEIGHT)
   frame:SetPoint("CENTER")
-  frame:SetFrameStrata("HIGH")
+  -- Same layer as Blizzard's panels (bags, auction house, mail): clicking a
+  -- window raises it above the others, so this one comes forward when clicked
+  -- and falls behind when another window is clicked.
+  frame:SetFrameStrata("MEDIUM")
+  frame:SetToplevel(true)
   frame:SetMovable(true)
   frame:EnableMouse(true)
   frame:RegisterForDrag("LeftButton")
