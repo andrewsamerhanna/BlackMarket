@@ -54,14 +54,15 @@ function Inq:Add(l, name, msg)
   local list = all[l.n]
   if not list then list = {} all[l.n] = list end
   local now = U.Now()
-  msg = msg and msg:sub(1, MSG_MAX) or ""
+  -- msg nil: contact through the addon (a delivery request), not a whisper.
   for _, e in ipairs(list) do
     if e.name == name then
-      e.last, e.times, e.msg = now, (e.times or 1) + 1, msg
+      e.last = now
+      if msg then e.times, e.msg = (e.times or 1) + 1, msg:sub(1, MSG_MAX) end
       return e, false
     end
   end
-  local e = { name = name, first = now, last = now, times = 1, msg = msg }
+  local e = { name = name, first = now, last = now, times = msg and 1 or 0, msg = msg and msg:sub(1, MSG_MAX) or "" }
   list[#list + 1] = e
   while #list > MAX_PER_LISTING do table.remove(list, 1) end
   return e, true

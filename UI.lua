@@ -168,6 +168,8 @@ local function CreateRow(parent, i, actions, width, widths)
       GameTooltip:AddLine("Note: " .. self.listing.note, 1, 1, 1, true)
     end
     local who = self.listing.seller
+    local opt = BM.Store:OptionText(self.listing)
+    if opt then GameTooltip:AddLine(opt, 0.6, 0.8, 1) end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine((self.listing.side == "B" and "Requester: " or "Seller: ") .. who .. "  ·  " .. BM.Presence:Describe(who),
       BM.Presence:Color(who))
@@ -482,6 +484,7 @@ function UI:Contact(l)
   local msg = string.format("Hi! I'd like to %s %s x%d at %s each, from your Black Market listing.",
     verb, item, l.count, U.MoneyPlain(l.price))
   BM.db.contacts[l.seller] = { key = l.key, time = U.Now() }
+  BM.Deliveries:Track(l)
   OpenWhisper(l.seller, msg)
 end
 
@@ -745,8 +748,46 @@ local function BuildPost(parent)
   p.sideBuy:SetPoint("LEFT", ss, "RIGHT", 24, 0)
   local sb = Label(p, "I'm requesting it", "GameFontHighlight") sb:SetPoint("LEFT", p.sideBuy, "RIGHT", 4, 0)
   p.sideSell:SetChecked(true)
-  p.sideSell:SetScript("OnClick", function() p.sideSell:SetChecked(true) p.sideBuy:SetChecked(false) end)
-  p.sideBuy:SetScript("OnClick", function() p.sideBuy:SetChecked(true) p.sideSell:SetChecked(false) end)
+
+  -- Second choice, which depends on the listing type:
+  --   selling:    Direct trades only (D) / Direct or mail delivery (M)
+  --   requesting: Will provide mats (P) / Mats not provided (N)
+  y = y - 34
+  p.optLabel = Label(p, "Delivery")
+  p.optLabel:SetPoint("TOPLEFT", 24, y)
+  p.optA = CreateFrame("CheckButton", nil, p, "UIRadioButtonTemplate")
+  p.optA:SetPoint("TOPLEFT", 130, y + 2)
+  p.optAText = Label(p, "", "GameFontHighlight") p.optAText:SetPoint("LEFT", p.optA, "RIGHT", 4, 0)
+  p.optB = CreateFrame("CheckButton", nil, p, "UIRadioButtonTemplate")
+  p.optB:SetPoint("LEFT", p.optAText, "RIGHT", 24, 0)
+  p.optBText = Label(p, "", "GameFontHighlight") p.optBText:SetPoint("LEFT", p.optB, "RIGHT", 4, 0)
+  p.optA:SetScript("OnClick", function() p.optA:SetChecked(true) p.optB:SetChecked(false) end)
+  p.optB:SetScript("OnClick", function() p.optB:SetChecked(true) p.optA:SetChecked(false) end)
+  -- Show the choices for the current listing type; opt picks one ("D", "M", "P", "N").
+  function p:SetSide(side, opt)
+    self.sideSell:SetChecked(side == "S")
+    self.sideBuy:SetChecked(side == "B")
+    if side == "B" then
+      self.optLabel:SetText("Materials")
+      self.optAText:SetText("Will provide mats")
+      self.optBText:SetText("Mats not provided")
+      self.optCodes = { "P", "N" }
+    else
+      self.optLabel:SetText("Delivery")
+      self.optAText:SetText("Direct trades only")
+      self.optBText:SetText("Direct or mail delivery")
+      self.optCodes = { "D", "M" }
+    end
+    local second = opt == self.optCodes[2]
+    self.optA:SetChecked(not second)
+    self.optB:SetChecked(second)
+  end
+  function p:GetOption()
+    return self.optB:GetChecked() and self.optCodes[2] or self.optCodes[1]
+  end
+  p.sideSell:SetScript("OnClick", function() p:SetSide("S") end)
+  p.sideBuy:SetScript("OnClick", function() p:SetSide("B") end)
+  p:SetSide("S")
 
   y = y - 34
   local noteLabel = Label(p, "Note (optional)")
@@ -786,10 +827,10 @@ local function BuildPost(parent)
       end
     end
     if post.editing then
-      BM.Store:Update(post.editing.n, qty, price, p.note:GetText(), side)
+      BM.Store:Update(post.editing.n, qty, price, p.note:GetText(), side, p:GetOption())
       BM:Print("Relisted " .. (ItemLink(post.itemID) or post.itemID) .. " x" .. qty .. " at " .. U.Money(price) .. " each.")
     else
-      BM.Store:Post(post.itemID, qty, price, side, p.note:GetText())
+      BM.Store:Post(post.itemID, qty, price, side, p.note:GetText(), nil, p:GetOption())
       BM:Print("Listed " .. (ItemLink(post.itemID) or post.itemID) .. " x" .. qty .. " at " .. U.Money(price) .. " each.")
     end
     UI:EndEdit()
@@ -836,8 +877,7 @@ function UI:BeginEdit(l)
   SetPostItem(l.itemID)
   SetMoneyBoxes(p.gold, p.silver, p.copper, l.price)
   p.note:SetText(l.note or "")
-  p.sideSell:SetChecked(l.side == "S")
-  p.sideBuy:SetChecked(l.side == "B")
+  p:SetSide(l.side, BM.Store:Option(l))
   p.postButton:SetText("Save and relist")
   p.cancelEdit:Show()
   p.confirmKey = nil
@@ -854,8 +894,7 @@ function UI:EndEdit()
   p.qty:SetText("")
   SetMoneyBoxes(p.gold, p.silver, p.copper, nil)
   p.note:SetText("")
-  p.sideSell:SetChecked(true)
-  p.sideBuy:SetChecked(false)
+  p:SetSide("S")
   p.postButton:SetText("Post listing")
   p.cancelEdit:Hide()
   p.removeListing:Hide()
@@ -891,7 +930,13 @@ local function FillMineListing(row, l)
   row.buttons[4]:SetText(row.confirmKey == l.key and "Sure?" or "Cancel")
   local n = BM.Inquiries:Count(l)
   if n > 0 then
-    row.expand:SetText(state.expanded[l.n] and "Hide" or (n .. " asked"))
+    local waiting = false
+    for _, c in ipairs(BM.Inquiries:List(l)) do
+      if c.delivery and c.delivery.method and not c.delivery.answer then waiting = true end
+    end
+    -- Yellow with "!" while a delivery request waits for your answer.
+    local text = state.expanded[l.n] and "Hide" or (n .. " asked")
+    row.expand:SetText(waiting and ("|cffffd000" .. text .. "!|r") or text)
     row.expand:Show()
   else
     row.expand:Hide()
@@ -908,11 +953,24 @@ local function FillMineContact(row, l, c, i)
   local when = "first contacted " .. U.Age(c.first) .. " ago"
   if (c.times or 1) > 1 then when = when .. ", " .. c.times .. " messages, last " .. U.Age(c.last) .. " ago" end
   local msg = (c.msg or ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  msg = "|cffbbbbbb" .. msg .. "|r"
+  local d = c.delivery
+  if d and d.method then
+    local answer = d.answer == "A" and " |cff40ff40(accepted)|r" or (d.answer == "D" and " |cffff4040(declined)|r" or "")
+    msg = "|cffffd000Wants " .. BM.Deliveries.METHOD[d.method] .. ((d.details or "") ~= "" and (": " .. d.details) or "") .. "|r" .. answer
+  end
   local name = BM.Presence:Status(c.name) and BM.Presence:Colorize(c.name) or ("|cffffffff" .. c.name .. "|r")
-  row.cells.item:SetText(string.format("    %d.  %s   |cff999999%s|r   |cffbbbbbb%s|r", i, name, when, msg))
+  row.cells.item:SetText(string.format("    %d.  %s   |cff999999%s|r   %s", i, name, when, msg))
   row.buttons[1]:SetText("Whisper")
   row.buttons[1]:Show()
   for j = 2, 4 do row.buttons[j]:Hide() end
+  -- A delivery request waiting for an answer: Accept / Decline.
+  if d and d.method and not d.answer then
+    row.buttons[2]:SetText("Accept")
+    row.buttons[4]:SetText("Decline")
+    row.buttons[2]:Show()
+    row.buttons[4]:Show()
+  end
   row.expand:Hide()
   row:Show()
 end
@@ -964,6 +1022,10 @@ local function BuildMine(parent)
       UI:Refresh()
     end)
     row.buttons[2]:SetScript("OnClick", function()
+      if row.contact then
+        BM.Deliveries:Answer(row.contactListing, row.contact.name, "A")
+        return UI:Refresh()
+      end
       local l = row.listing
       if not l then return end
       local on = not BM.Store:IsPending(l)
@@ -976,6 +1038,10 @@ local function BuildMine(parent)
       if row.listing then UI:BeginEdit(row.listing) end
     end)
     row.buttons[4]:SetScript("OnClick", function(self)
+      if row.contact then
+        BM.Deliveries:Answer(row.contactListing, row.contact.name, "D")
+        return UI:Refresh()
+      end
       local l = row.listing
       if l and ArmConfirm(self, row, l.key, "Cancel") then UI:CancelListing(l) end
     end)
@@ -991,6 +1057,8 @@ local function BuildMine(parent)
           Release = "Put it back on sale now.",
           Edit = "Change the quantity, price or note and relist it.",
           Whisper = "Whisper this player.",
+          Accept = "Accept their delivery request. They see it in their Deliveries tab.",
+          Decline = "Decline their delivery request. They see it in their Deliveries tab.",
         }
         GameTooltip:SetText(tips[self:GetText()] or "", 1, 1, 1, 1, true)
         GameTooltip:Show()
@@ -1050,6 +1118,182 @@ function UI:CancelListing(l)
 end
 
 ----------------------------------------------------------------------
+-- Deliveries: deals you started with Contact, and how they're going.
+----------------------------------------------------------------------
+local DEL_ROWS, DEL_ROW_H = 8, 24
+local DEL_COLS = {
+  { "item", "Item", 210 }, { "count", "Qty", 40 }, { "price", "Price each", 105 }, { "with", "With", 150 },
+  { "listing", "Listing", 120 }, { "progress", "Progress", 200 }, { "last", "Last message", 90 },
+}
+
+local function BuildDeliveries(parent)
+  local p = CreateFrame("Frame", nil, parent)
+  p:SetAllPoints()
+  p.offset = 0
+  local x = 14
+  for _, col in ipairs(DEL_COLS) do
+    local h = Label(p, col[2], "GameFontNormalSmall")
+    h:SetPoint("TOPLEFT", x, -10)
+    x = x + col[3]
+  end
+  p.rows = {}
+  for i = 1, DEL_ROWS do
+    local row = CreateFrame("Button", nil, p)
+    row:SetSize(WIDTH - 40, DEL_ROW_H)
+    row:SetPoint("TOPLEFT", 14, -26 - (i - 1) * DEL_ROW_H)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row.sel = row:CreateTexture(nil, "BACKGROUND")
+    row.sel:SetAllPoints()
+    row.sel:SetColorTexture(1, 0.82, 0, 0.15)
+    row.cells = {}
+    local cx = 0
+    for _, col in ipairs(DEL_COLS) do
+      local fs = Label(row, "", "GameFontHighlightSmall")
+      fs:SetPoint("LEFT", cx, 0)
+      fs:SetWidth(col[3] - 6)
+      fs:SetJustifyH("LEFT")
+      fs:SetWordWrap(false)
+      row.cells[col[1]] = fs
+      cx = cx + col[3]
+    end
+    row:SetScript("OnClick", function(self)
+      state.delivery = self.d and self.d.key
+      UI:Refresh()
+    end)
+    row:SetScript("OnEnter", function(self)
+      if not self.d then return end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetItemByID(self.d.itemID)
+      GameTooltip:AddLine(" ")
+      GameTooltip:AddLine(self.d.seller .. "  ·  " .. BM.Presence:Describe(self.d.seller), BM.Presence:Color(self.d.seller))
+      GameTooltip:Show()
+    end)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    p.rows[i] = row
+  end
+  p:EnableMouseWheel(true)
+  p:SetScript("OnMouseWheel", function(_, delta)
+    p.offset = math.max(0, p.offset - delta)
+    UI:Refresh()
+  end)
+  p.empty = Label(p, "Deals you start with Contact in Browse show up here.", "GameFontDisable")
+  p.empty:SetPoint("TOPLEFT", 20, -40)
+
+  -- Delivery options for the selected deal.
+  local box = CreateFrame("Frame", nil, p)
+  box:SetPoint("TOPLEFT", 14, -26 - DEL_ROWS * DEL_ROW_H - 10)
+  box:SetPoint("BOTTOMRIGHT", -14, 6)
+  local bg = box:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0, 0, 0, 0.25)
+  p.box = box
+  box.title = Label(box, "", "GameFontNormal")
+  box.title:SetPoint("TOPLEFT", 10, -8)
+  box.status = Label(box, "", "GameFontHighlightSmall")
+  box.status:SetPoint("TOPRIGHT", -10, -10)
+
+  local how = Label(box, "Delivery", "GameFontHighlight")
+  how:SetPoint("TOPLEFT", 10, -36)
+  box.trade = CreateFrame("CheckButton", nil, box, "UIRadioButtonTemplate")
+  box.trade:SetPoint("TOPLEFT", 110, -34)
+  local tt = Label(box, "Direct trade", "GameFontHighlight") tt:SetPoint("LEFT", box.trade, "RIGHT", 4, 0)
+  box.mail = CreateFrame("CheckButton", nil, box, "UIRadioButtonTemplate")
+  box.mail:SetPoint("LEFT", tt, "RIGHT", 24, 0)
+  box.mailText = Label(box, "Mail delivery", "GameFontHighlight") box.mailText:SetPoint("LEFT", box.mail, "RIGHT", 4, 0)
+  box.trade:SetScript("OnClick", function() box.trade:SetChecked(true) box.mail:SetChecked(false) end)
+  box.mail:SetScript("OnClick", function() box.mail:SetChecked(true) box.trade:SetChecked(false) end)
+
+  local det = Label(box, "Details", "GameFontHighlight")
+  det:SetPoint("TOPLEFT", 10, -66)
+  box.details = EditBox(box, 520)
+  box.details:SetPoint("TOPLEFT", 112, -62)
+  box.details:SetMaxLetters(BM.Deliveries.DETAILS_MAX)
+  local hint = Label(box, "Where to meet for a trade, or which character to mail to.", "GameFontDisableSmall")
+  hint:SetPoint("TOPLEFT", box.details, "BOTTOMLEFT", -4, -2)
+
+  box.send = Button(box, "Send request", 120, 24)
+  box.send:SetPoint("BOTTOMLEFT", 110, 8)
+  box.send:SetScript("OnClick", function()
+    local d = state.delivery and BM.Deliveries:Get(state.delivery)
+    if not d then return end
+    local method = box.mail:GetChecked() and "M" or "T"
+    BM.Deliveries:Request(d.key, method, box.details:GetText())
+    box.details:ClearFocus()
+    local st = BM.Presence:Status(d.seller)
+    BM:Print("Asked " .. d.seller .. " for " .. BM.Deliveries.METHOD[method] .. "." ..
+      ((st == "online" or st == "afk") and "" or " They look offline; it's sent again when they're back online."))
+    UI:Refresh()
+  end)
+  box.whisper = Button(box, "Whisper", 90, 24)
+  box.whisper:SetPoint("LEFT", box.send, "RIGHT", 6, 0)
+  box.whisper:SetScript("OnClick", function()
+    local d = state.delivery and BM.Deliveries:Get(state.delivery)
+    if d then OpenWhisper(d.seller, string.format("Hi! About the %s x%d on the Black Market: ", ItemLink(d.itemID) or BM.Store:ItemLabel(d), d.count)) end
+  end)
+  box.close = Button(box, "Done", 90, 24)
+  box.close:SetPoint("LEFT", box.whisper, "RIGHT", 6, 0)
+  box.close:SetScript("OnClick", function()
+    if state.delivery then BM.Deliveries:Close(state.delivery) state.delivery = nil UI:Refresh() end
+  end)
+  box.close:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Remove this deal from the list once it's finished.", 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  box.close:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  function p:Fill()
+    local list = BM.Deliveries:List()
+    self.offset = U.Clamp(self.offset, 0, math.max(0, #list - DEL_ROWS))
+    self.empty:SetShown(#list == 0)
+    local selected
+    for _, d in ipairs(list) do if d.key == state.delivery then selected = d end end
+    if not selected then selected = list[1] state.delivery = selected and selected.key end
+    for i, row in ipairs(self.rows) do
+      local d = list[self.offset + i]
+      row.d = d
+      if d then
+        row.cells.item:SetText(BM.Store:ItemLabel(d))
+        row.cells.count:SetText(d.count)
+        row.cells.price:SetText(U.Money(d.price))
+        row.cells.with:SetText(BM.Presence:Colorize(d.seller) .. (d.side == "B" and " |cff999999(request)|r" or ""))
+        row.cells.listing:SetText(BM.Deliveries:ListingStatus(d))
+        row.cells.progress:SetText(BM.Deliveries:Progress(d))
+        row.cells.last:SetText(d.lastMsg and (U.Age(d.lastMsg) .. " ago") or "-")
+        row.sel:SetShown(d == selected)
+        row:Show()
+      else
+        row:Hide()
+      end
+    end
+    local box = self.box
+    box:SetShown(selected ~= nil)
+    if not selected then return end
+    if box.shownKey ~= selected.key then
+      -- New selection: load its saved choice, or the seller's preference.
+      box.shownKey = selected.key
+      local l = BM.Deliveries:Listing(selected) or selected
+      local mailOK = BM.Store:AllowsMail(l)
+      local mail = selected.method == "M" and mailOK
+      box.mail:SetChecked(mail)
+      box.trade:SetChecked(not mail)
+      box.details:SetText(selected.details or "")
+    end
+    local l = BM.Deliveries:Listing(selected) or selected
+    local mailOK = BM.Store:AllowsMail(l)
+    box.mail:SetEnabled(mailOK)
+    box.mailText:SetText(mailOK and "Mail delivery" or "|cff999999Mail delivery (seller trades directly only)|r")
+    if not mailOK and box.mail:GetChecked() then box.mail:SetChecked(false) box.trade:SetChecked(true) end
+    local opt = BM.Store:OptionText(l)
+    box.title:SetText("Delivery options: " .. BM.Store:ItemLabel(selected) .. " x" .. selected.count .. " with " ..
+      BM.Presence:Colorize(selected.seller) .. (opt and ("  |cff99ccff(" .. opt .. ")|r") or ""))
+    box.status:SetText(BM.Deliveries:Progress(selected))
+    box.send:SetText(selected.method and "Update request" or "Send request")
+  end
+  return p
+end
+
+----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
 local function Paginate(list, page)
@@ -1088,6 +1332,8 @@ function UI:Refresh()
     p.buy:SetEnabled(state.side ~= "B")
   elseif state.tab == "post" then
     panels.post.compare:Fill(post.itemID) -- new listings may have arrived
+  elseif state.tab == "deliveries" then
+    panels.deliveries:Fill()
   elseif state.tab == "mine" then
     local p = panels.mine
     local list = MineEntries()
@@ -1169,11 +1415,12 @@ function UI:Build()
   panels.browse = BuildBrowse(content)
   panels.post = BuildPost(content)
   panels.mine = BuildMine(content)
+  panels.deliveries = BuildDeliveries(content)
 
-  local order = { { "browse", "Browse" }, { "post", "Post" }, { "mine", "My Listings" } }
+  local order = { { "browse", "Browse" }, { "post", "Post" }, { "mine", "My Listings" }, { "deliveries", "Deliveries" } }
   local prev
   for _, t in ipairs(order) do
-    local b = Button(frame, t[2], 110, 24)
+    local b = Button(frame, t[2], 96, 24)
     if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("BOTTOMLEFT", 12, 6) end
     b:SetScript("OnClick", function() UI:ShowTab(t[1]) end)
     tabs[t[1]] = b
@@ -1214,7 +1461,9 @@ function UI:Build()
   frame.scan = scan
 
   frame.status = Label(frame, "", "GameFontDisableSmall")
-  frame.status:SetPoint("BOTTOMRIGHT", -14, 12)
+  frame.status:SetPoint("BOTTOMRIGHT", -14, 8)
+  frame.status:SetWidth(330) -- wraps to two lines rather than run into the buttons
+  frame.status:SetJustifyH("RIGHT")
 
   frame:SetScript("OnShow", function() UI:Refresh() end)
   HookBagClicks()
@@ -1240,6 +1489,7 @@ BM:On("INVENTORY_CHANGED", function() UI:QueueRefresh() end)
 BM:On("AH_SCAN_STATE", function() UI:QueueRefresh() end)
 BM:On("INQUIRY", function() UI:QueueRefresh() end)
 BM:On("PRESENCE_CHANGED", function() UI:QueueRefresh() end)
+BM:On("DELIVERIES_CHANGED", function() UI:QueueRefresh() end)
 -- A finished scan updates the Post tab, and fills the price if it's still untouched.
 BM:On("AH_SCAN_DONE", function()
   if panels.post then SetPostItem(post.itemID) end

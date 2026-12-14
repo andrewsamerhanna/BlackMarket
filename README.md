@@ -41,6 +41,10 @@ The window works like the auction house.
   have in your bags and in your bank (as of your last bank visit) and the lowest price on the board. Items that can't be traded (Bind on Pickup,
   quest, account-bound) can't be posted at all, and soulbound items can't be listed
   for sale.
+- **Delivery and materials**: below the listing type, a sale picks *Direct trades
+  only* or *Direct or mail delivery*, and a request picks *Will provide mats* or *Mats
+  not provided*. Other players see it when they hover the listing in Browse.
+  Listings from older versions of the addon show neither (and count as direct trade only).
 - **Auction house prices**: open the auction house, then click *Scan AH* at the bottom
   of the Black Market window (or type `/bm scan`). The game sends every auction at
   once; about 30 seconds later the addon has the lowest buyout per item for everything
@@ -51,6 +55,15 @@ The window works like the auction house.
   when the last scan was. The game allows one full scan every 15 minutes (shared with
   other addons' full scans), and a full scan started by another addon, such as
   Auctionator's, is captured too.
+- **Deliveries** tracks the deals you start with *Contact*: the item, who you're dealing
+  with (name coloured by status), whether the listing is still for sale, pending or
+  sold, how the deal is going, and when you last whispered each other. Pick a deal to
+  see its *Delivery options*: choose *Direct trade* or *Mail delivery* (only if the
+  seller offers mail), add details such as where to meet or which character to mail,
+  and click *Send request*. The other player sees it under their listing and accepts or
+  declines; the answer shows up here. If they're offline, the request is sent again
+  once they're back. A completed trade with them is noted automatically. *Done* removes
+  a finished deal from the list.
 - **My Listings** shows what you have up, with how many of each item are in your bags
   and bank (red when you don't have enough). The bank count is from your last bank
   visit. Each listing has four buttons:
@@ -67,7 +80,9 @@ The window works like the auction house.
   first asked, how many messages they sent and their last message. *Whisper* opens a
   reply. This works even if the other player doesn't have the addon, as long as their
   whisper links the item. With several listings of one item, the price in the whisper
-  picks the listing. The list is kept until the listing is gone.
+  picks the listing. The list is kept until the listing is gone. A delivery request
+  shows in yellow on the contact's line ("Wants mail: mail to my alt") with *Accept* and
+  *Decline* buttons, and the *N asked* button turns yellow with a "!" until you answer.
 
 ### Protecting your listings
 

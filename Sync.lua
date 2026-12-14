@@ -11,6 +11,8 @@
 --   E seller seq full n    end of an R reply; full=1 means replace          whisper or broadcast
 --   Y seller seq           to a seller: "I hold you at a higher seq"        whisper
 --   A flag                 presence: 1 AFK, 0 here, 2 logging out          broadcast
+--   V n method details     delivery request to a lister (M mail, T trade)  whisper
+--   W n answer             lister's reply: R received, A accept, D decline  whisper
 --
 -- Flow: owners broadcast each change once. Peers compare digests every few
 -- minutes (with suppression so a busy channel isn't flooded), then pull only
@@ -279,6 +281,16 @@ end
 -- Presence: "A^v^flag", 1 = AFK, 0 = here, 2 = logging out (see Presence.lua).
 handlers.A = function(f, dist, sender)
   BM.Presence:OnAway(sender, f[3])
+end
+
+-- Deliveries (see Deliveries.lua): request and answer, by whisper.
+handlers.V = function(f, dist, sender)
+  if dist ~= "WHISPER" then return end
+  BM.Deliveries:OnRequest(sender, f[3], f[4], f[5])
+end
+handlers.W = function(f, dist, sender)
+  if dist ~= "WHISPER" then return end
+  BM.Deliveries:OnAnswer(sender, U.ToInt(f[3]), f[4])
 end
 
 function Sync:OnMessage(body, dist, sender)

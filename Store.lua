@@ -15,6 +15,9 @@
 -- active again on every client without anyone sending anything.
 -- Unknown trailing fields from newer clients are kept in `extra` and relayed
 -- unchanged, so old clients can carry new listing kinds.
+-- extra[1] is the trade option (0.9.1): on sales "D" direct trade only or
+-- "M" direct or mail delivery; on requests "P" requester provides mats or
+-- "N" mats not provided. Empty on listings from older clients.
 local _, BM = ...
 local U = BM.Util
 local Store = {}
@@ -179,7 +182,34 @@ function Store:NextSeq()
   return s, s.seq
 end
 
-function Store:Post(itemID, count, price, side, note, kind)
+local OPTIONS = { S = { D = "Direct trades only", M = "Direct trade or mail delivery" },
+                  B = { P = "Will provide mats", N = "Mats not provided" } }
+
+-- The listing's trade option code ("D", "M", "P", "N") or nil.
+function Store:Option(l)
+  local o = l.extra and l.extra[1]
+  if o and OPTIONS[l.side] and OPTIONS[l.side][o] then return o end
+  return nil
+end
+
+-- "Direct trades only", "Will provide mats", ... or nil.
+function Store:OptionText(l)
+  local o = self:Option(l)
+  return o and OPTIONS[l.side][o]
+end
+
+-- Does the seller accept mail delivery? Unknown (older client) counts as no.
+function Store:AllowsMail(l)
+  return l.side == "B" or self:Option(l) == "M"
+end
+
+local function SetOption(l, opt)
+  if not opt then return end
+  l.extra = l.extra or {}
+  l.extra[1] = opt
+end
+
+function Store:Post(itemID, count, price, side, note, kind, opt)
   local s, seq = self:NextSeq()
   local n = s.nextN or 1
   s.nextN = n + 1
@@ -190,6 +220,7 @@ function Store:Post(itemID, count, price, side, note, kind)
     note = CleanNote(note), deleted = false, verified = true, status = "", pendingUntil = 0,
   }
   l.key = l.seller .. "#" .. n
+  SetOption(l, opt)
   s.listings[n] = l
   s.refreshed = now
   Invalidate()
@@ -238,7 +269,7 @@ end
 
 -- Edit (relist) one of our listings. Any field left nil is kept. Editing
 -- clears a pending mark, since the deal it was held for is off.
-function Store:Update(n, count, price, note, side)
+function Store:Update(n, count, price, note, side, opt)
   local s = self:GetSeller(BM:Me())
   local l = s and s.listings[n]
   if not l or l.deleted then return nil end
@@ -248,6 +279,7 @@ function Store:Update(n, count, price, note, side)
   if price then l.price = price end
   if note then l.note = CleanNote(note) end
   if side then l.side = side end
+  SetOption(l, opt)
   l.status, l.pendingUntil = "", 0
   Invalidate()
   BM:Fire("LISTING_CHANGED", l, false, l.seller)

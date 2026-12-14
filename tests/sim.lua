@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "UI.lua", "Minimap.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "UI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -812,6 +812,56 @@ Tr:fire("TRADE_CLOSED")
 Tr.bags[2796] = 16
 Tr:fire("BAG_UPDATE_DELAYED")
 check(Tr.BM.Store:GetSeller("Tess").listings[tl15b.n].count == 5, "trading someone else with stock to spare leaves the listing alone")
+
+print("16. Mats and delivery options, delivery requests and the Deliveries tab")
+local Sv = Client.new("Sven")
+local By = Client.new("Bea")
+Sv:login() By:login()
+advance(60)
+local mailOK = Sv.BM.Store:Post(2797, 10, 30, "S", "", nil, "M")
+local directOnly = Sv.BM.Store:Post(2798, 10, 30, "S", "", nil, "D")
+local matsReq = Sv.BM.Store:Post(2799, 5, 30, "B", "", nil, "P")
+advance(30)
+local function seen(l) return By.BM.Store:GetSeller("Sven").listings[l.n] end
+check(seen(mailOK) and By.BM.Store:Option(seen(mailOK)) == "M" and By.BM.Store:AllowsMail(seen(mailOK)), "'Direct or mail delivery' reaches other players")
+check(By.BM.Store:AllowsMail(seen(directOnly)) == false and By.BM.Store:OptionText(seen(directOnly)) == "Direct trades only", "'Direct trades only' reaches other players")
+check(By.BM.Store:OptionText(seen(matsReq)) == "Will provide mats", "requests carry 'Will provide mats'")
+Sv.BM.Store:Update(matsReq.n, nil, nil, nil, nil, "N")
+advance(30)
+check(By.BM.Store:OptionText(seen(matsReq)) == "Mats not provided", "editing changes the option for everyone")
+By.BM.UI:Contact(seen(mailOK))
+local D = By.BM.Deliveries
+local d = D:List()[1]
+check(d and d.key == "Sven#" .. mailOK.n and D:Progress(d) == "Contacted" and D:ListingStatus(d) == "For sale", "Contact starts a delivery: contacted, for sale")
+D:Request(d.key, "M", "mail to Bea Alt please")
+advance(5)
+local e = Sv.BM.Inquiries:List(mailOK)[1]
+check(e and e.name == "Bea" and e.delivery and e.delivery.method == "M" and e.delivery.details == "mail to Bea Alt please", "the seller sees the request and details under the listing")
+check(d.acked and D:Progress(d) == "Asked for mail, waiting for an answer", "the buyer sees the request arrived")
+Sv.BM.Deliveries:Answer(mailOK, "Bea", "A")
+advance(5)
+check(d.answer == "A" and D:Progress(d) == "Accepted: mail", "the seller accepts; the buyer sees it")
+Sv.BM.Store:Remove(mailOK.n, "sold")
+advance(30)
+check(D:ListingStatus(d) == "Sold or taken down", "the buyer sees the listing sold")
+-- Request while the seller is offline: resent once they're back.
+By.BM.UI:Contact(seen(directOnly))
+Sv:logout()
+local d2 = D:Get("Sven#" .. directOnly.n)
+D:Request(d2.key, "T", "meet at the Stormwind bank")
+advance(30)
+check(not d2.acked, "seller offline: not delivered yet")
+Sv:login()
+advance(5 * 60)
+local e2 = Sv.BM.Inquiries:List(Sv.BM.Store:GetSeller("Sven").listings[directOnly.n])[1]
+check(d2.acked and e2 and e2.delivery and e2.delivery.details == "meet at the Stormwind bank", "resent and delivered once the seller is back")
+local ui16_ok, ui16_err = pcall(function()
+  By.BM.UI:Open("deliveries") By.BM.UI:Refresh()
+  Sv.BM.UI:Open("mine") Sv.BM.UI:Refresh()
+end)
+check(ui16_ok, "Deliveries tab and seller's request rows draw" .. (ui16_ok and "" or (": " .. tostring(ui16_err))))
+D:Close(d.key)
+check(#D:List() == 1, "Done hides a finished deal")
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",

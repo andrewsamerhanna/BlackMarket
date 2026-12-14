@@ -17,5 +17,6 @@ Inventory.lua
 AHScan.lua
 Inquiries.lua
 Presence.lua
+Deliveries.lua
 UI.lua
 Minimap.lua

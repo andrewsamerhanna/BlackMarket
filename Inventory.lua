@@ -455,7 +455,10 @@ function Inv:Init()
   BM:RegisterEvent("TRADE_CLOSED", function() Close("trade") end)
   BM:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED", function() ScanTrade() end)
   BM:RegisterEvent("UI_INFO_MESSAGE", function(_, _, msg)
-    if msg and ERR_TRADE_COMPLETE and msg == ERR_TRADE_COMPLETE then Remember("trade", tradePartner) end
+    if msg and ERR_TRADE_COMPLETE and msg == ERR_TRADE_COMPLETE then
+      Remember("trade", tradePartner)
+      BM.Deliveries:OnTraded(tradePartner)
+    end
   end)
 
   BM:RegisterEvent("AUCTION_HOUSE_SHOW", function() Open("auction") end)
