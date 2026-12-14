@@ -25,9 +25,12 @@ compartment menu, if your client has one.
 The window works like the auction house.
 
 - **Browse** shows every listing your client knows about. Search by item, seller or
-  note. Switch between *For Sale* and *Requests*. Pick a category on the left (Weapon,
-  Armor, Trade Goods...) to narrow the list; the selected category opens to show the
-  item types listed in it. Click *Price each* or *Age* to sort. *Contact* opens a
+  note. Switch between *For Sale* and *Requests*. Pick a category on the left
+  (Weapons > One-Handed > Daggers, Armor > Leather > Chest, Trade Goods > Herb...) to
+  narrow the list; a category opens to show its subcategories, with counts. Set a
+  required *Level* range, and a *Rarity* (left-click for higher, right-click for lower;
+  like the auction house, "Rare or better" includes Epic and Legendary). Click
+  *Price each* or *Age* to sort. *Contact* opens a
   whisper to the seller (or requester) with the item, quantity and price filled in.
 - **Post**: drop an item on the slot or Shift-click it in your bags, then set the
   quantity and the price per item, and click *Post listing*. It shows how many you

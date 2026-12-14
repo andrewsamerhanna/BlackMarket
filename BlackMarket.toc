@@ -9,6 +9,7 @@
 
 Util.lua
 Core.lua
+Categories.lua
 Store.lua
 Comm.lua
 Sync.lua

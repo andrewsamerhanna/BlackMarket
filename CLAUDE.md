@@ -9,7 +9,7 @@ hidden addon channel, with whisper and guild fallback. README.md covers design a
 - v2.0: bot detection (flag sellers posting impossible farm volumes). Subscribe to BM:On("LISTING_CHANGED").
 
 ## Files
-Util (helpers), Core (DB, events, slash), Store (cache + merge rules), Comm (transport),
+Util (helpers), Core (DB, events, slash), Categories (Browse category tree; matches English subtype names), Store (cache + merge rules), Comm (transport),
 Sync (gossip protocol), Inventory (bag/bank counts, warnings, shrinking listings to what you hold, soulbound checks), UI (window).
 
 ## Rules

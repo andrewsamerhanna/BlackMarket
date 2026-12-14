@@ -9,15 +9,15 @@ BM.UI = UI
 local ROWS = 12
 local ROW_H = 26
 local WIDTH, HEIGHT = 960, 470
-local CAT_W = 150     -- category list on the left of Browse
-local CAT_LINES = 20
-local CAT_H = 16
+local CAT_W = 170     -- category list on the left of Browse
+local CAT_LINES = 21
+local CAT_H = 15
 
 local frame
 local panels = {}
 local tabs = {}
 local state = { tab = "browse", side = "S", sort = "updated", text = "", page = 1, minePage = 1,
-  classID = nil, subclassID = nil, catOffset = 0 }
+  cat = nil, catOffset = 0, minLevel = nil, maxLevel = nil, quality = 1 }
 
 ----------------------------------------------------------------------
 -- Small widget helpers
@@ -242,60 +242,27 @@ local function Pager(parent, onChange)
 end
 
 ----------------------------------------------------------------------
--- Categories (auction house classes; subclasses come from what's listed)
+-- Categories (tree in Categories.lua). The selected category opens to show
+-- its children; counts follow the current side, search, level and rarity.
 ----------------------------------------------------------------------
--- Classic auction house order.
-local CLASS_ORDER = { 2, 4, 1, 0, 7, 6, 11, 9, 5, 15 }
-local CLASS_FALLBACK = { [0] = "Consumable", [1] = "Container", [2] = "Weapon", [3] = "Gem", [4] = "Armor",
-  [5] = "Reagent", [6] = "Projectile", [7] = "Trade Goods", [9] = "Recipe", [11] = "Quiver",
-  [12] = "Quest", [13] = "Key", [15] = "Miscellaneous" }
-
-local function ClassName(classID)
-  local fn = (C_Item and C_Item.GetItemClassInfo) or GetItemClassInfo
-  local name = fn and fn(classID)
-  return name or CLASS_FALLBACK[classID] or ("Other " .. classID)
-end
-
-local function SubclassName(classID, subclassID)
-  local fn = (C_Item and C_Item.GetItemSubClassInfo) or GetItemSubClassInfo
-  local name = fn and fn(classID, subclassID)
-  return name or ("Type " .. subclassID)
-end
-
--- Lines for the category list, with counts from `list` (already filtered by
--- side and search text). The selected class expands to its subclasses.
 local function CategoryEntries(list)
-  local counts, subCounts = {}, {}
-  for _, l in ipairs(list) do
-    local c, sc = BM.Store:ItemClass(l.itemID)
-    if c then
-      counts[c] = (counts[c] or 0) + 1
-      if sc then
-        subCounts[c] = subCounts[c] or {}
-        subCounts[c][sc] = (subCounts[c][sc] or 0) + 1
-      end
+  local Cat = BM.Categories
+  local entries = { { all = true, depth = 0, count = #list } }
+  local function Add(nodes, depth)
+    for _, n in ipairs(nodes) do
+      entries[#entries + 1] = { node = n, depth = depth }
+      if state.cat and #n.children > 0 and Cat:Contains(n, state.cat) then Add(n.children, depth + 1) end
     end
   end
-  local order, inOrder = {}, {}
-  for _, c in ipairs(CLASS_ORDER) do order[#order + 1] = c inOrder[c] = true end
-  local extra = {}
-  for c in pairs(counts) do if not inOrder[c] then extra[#extra + 1] = c end end
-  table.sort(extra)
-  for _, c in ipairs(extra) do order[#order + 1] = c end
-
-  local entries = { { label = "All (" .. #list .. ")" } }
-  for _, c in ipairs(order) do
-    local n = counts[c] or 0
-    entries[#entries + 1] = { classID = c, label = ClassName(c) .. (n > 0 and (" (" .. n .. ")") or ""), dim = n == 0 }
-    if state.classID == c and subCounts[c] then
-      local subs = {}
-      for sc, k in pairs(subCounts[c]) do subs[#subs + 1] = { sc = sc, n = k, name = SubclassName(c, sc) } end
-      table.sort(subs, function(a, b) return a.name < b.name end)
-      for _, sub in ipairs(subs) do
-        entries[#entries + 1] = { classID = c, subclassID = sub.sc, indent = true,
-          label = sub.name .. " (" .. sub.n .. ")" }
-      end
+  Add(Cat.tree, 0)
+  local infos = {}
+  for _, l in ipairs(list) do infos[#infos + 1] = Cat:Info(l.itemID) end
+  for i = 2, #entries do
+    local e, n = entries[i], 0
+    for _, info in ipairs(infos) do
+      if Cat.NodeMatches(e.node, info) then n = n + 1 end
     end
+    e.count = n
   end
   return entries
 end
@@ -317,17 +284,17 @@ local function BuildCategories(p, height)
     b.sel:SetAllPoints()
     b.sel:SetColorTexture(1, 0.82, 0, 0.18)
     b.text = Label(b, "", "GameFontHighlightSmall")
-    b.text:SetPoint("LEFT", 4, 0)
-    b.text:SetPoint("RIGHT", -2, 0)
     b.text:SetJustifyH("LEFT")
     b.text:SetWordWrap(false)
     b:SetScript("OnClick", function(self)
       local e = self.entry
       if not e then return end
-      if e.classID and e.classID == state.classID and not e.subclassID and not state.subclassID then
-        state.classID = nil -- clicking the open class again closes it
+      if e.all then
+        state.cat = nil
+      elseif e.node == state.cat then
+        state.cat = e.node.parent -- clicking the open category again closes it
       else
-        state.classID, state.subclassID = e.classID, e.subclassID
+        state.cat = e.node
       end
       state.page = 1
       UI:Refresh()
@@ -346,9 +313,17 @@ local function BuildCategories(p, height)
       local e = entries[state.catOffset + i]
       b.entry = e
       if e then
-        b.text:SetText((e.indent and "    " or "") .. e.label)
-        b.text:SetFontObject(e.dim and GameFontDisableSmall or (e.indent and GameFontHighlightSmall or GameFontNormalSmall))
-        b.sel:SetShown(e.classID == state.classID and e.subclassID == state.subclassID)
+        local name = e.all and "All" or e.node.name
+        if e.node and #e.node.children > 0 then
+          name = (state.cat and BM.Categories:Contains(e.node, state.cat) and "- " or "+ ") .. name
+        end
+        b.text:ClearAllPoints()
+        b.text:SetPoint("LEFT", 4 + e.depth * 10, 0)
+        b.text:SetPoint("RIGHT", -2, 0)
+        b.text:SetText(name .. (e.count > 0 and (" (" .. e.count .. ")") or ""))
+        local font = e.depth == 0 and GameFontNormalSmall or GameFontHighlightSmall
+        b.text:SetFontObject(e.count == 0 and GameFontDisableSmall or font)
+        b.sel:SetShown((e.all and not state.cat) or (e.node ~= nil and e.node == state.cat))
         b:Show()
       else
         b:Hide()
@@ -356,6 +331,19 @@ local function BuildCategories(p, height)
     end
   end
   return pane
+end
+
+-- Rarity filter: like the auction house, a rarity shows that rarity and better.
+local RARITIES = { { 0, "Poor" }, { 1, "Common" }, { 2, "Uncommon" }, { 3, "Rare" }, { 4, "Epic" }, { 5, "Legendary" } }
+
+local function RarityText(q)
+  local name = "Any rarity"
+  for _, r in ipairs(RARITIES) do
+    if r[1] == q and q > 0 then name = r[2] .. (q < 5 and " or better" or "") end
+  end
+  local color = q > 0 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+  if color and color.hex then return color.hex .. name .. "|r" end
+  return name
 end
 
 ----------------------------------------------------------------------
@@ -366,7 +354,7 @@ local function BuildBrowse(parent)
   p:SetAllPoints()
 
   local search = CreateFrame("EditBox", nil, p, "SearchBoxTemplate")
-  search:SetSize(240, 20)
+  search:SetSize(190, 20)
   search:SetPoint("TOPLEFT", 20, -6)
   search:HookScript("OnTextChanged", function(self)
     state.text = self:GetText() or ""
@@ -375,8 +363,46 @@ local function BuildBrowse(parent)
   end)
   p.search = search
 
+  -- Required level range
+  local lvl = Label(p, "Level", "GameFontNormalSmall")
+  lvl:SetPoint("LEFT", search, "RIGHT", 14, 0)
+  p.minLevel = EditBox(p, 26, true)
+  p.minLevel:SetMaxLetters(2)
+  p.minLevel:SetPoint("LEFT", lvl, "RIGHT", 8, 0)
+  local dash = Label(p, "-", "GameFontHighlightSmall")
+  dash:SetPoint("LEFT", p.minLevel, "RIGHT", 4, 0)
+  p.maxLevel = EditBox(p, 26, true)
+  p.maxLevel:SetMaxLetters(2)
+  p.maxLevel:SetPoint("LEFT", dash, "RIGHT", 8, 0)
+  local function LevelChanged()
+    state.minLevel = tonumber(p.minLevel:GetText())
+    state.maxLevel = tonumber(p.maxLevel:GetText())
+    state.page = 1
+    UI:Refresh()
+  end
+  p.minLevel:HookScript("OnTextChanged", LevelChanged)
+  p.maxLevel:HookScript("OnTextChanged", LevelChanged)
+
+  -- Rarity: left click for higher, right click for lower.
+  p.rarity = Button(p, "", 140, 22, true)
+  p.rarity:SetPoint("LEFT", p.maxLevel, "RIGHT", 12, 0)
+  p.rarity:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  p.rarity:SetScript("OnClick", function(_, button)
+    local q = state.quality + (button == "RightButton" and -1 or 1)
+    if q > 5 then q = 1 elseif q < 1 then q = 5 end
+    state.quality = q
+    state.page = 1
+    UI:Refresh()
+  end)
+  p.rarity:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Rarity: left-click for higher, right-click for lower.", 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  p.rarity:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
   p.sell = Button(p, "For Sale", 90)
-  p.sell:SetPoint("LEFT", search, "RIGHT", 16, 0)
+  p.sell:SetPoint("LEFT", p.rarity, "RIGHT", 16, 0)
   p.buy = Button(p, "Requests", 90)
   p.buy:SetPoint("LEFT", p.sell, "RIGHT", 4, 0)
   p.sell:SetScript("OnClick", function() state.side = "S"; state.page = 1; UI:Refresh() end)
@@ -745,13 +771,15 @@ function UI:Refresh()
   if not frame or not frame:IsShown() then return end
   if state.tab == "browse" then
     local p = panels.browse
-    local all = BM.Store:Query({ text = state.text, side = state.side, sort = state.sort })
+    local all = BM.Store:Query({ text = state.text, side = state.side, sort = state.sort,
+      minLevel = state.minLevel, maxLevel = state.maxLevel, minQuality = state.quality > 1 and state.quality or nil })
     p.categories:Fill(CategoryEntries(all))
+    p.rarity:SetText(RarityText(state.quality))
     local list = all
-    if state.classID then
+    if state.cat then
       list = {}
       for _, l in ipairs(all) do
-        if BM.Store:MatchesCategory(l, state.classID, state.subclassID) then list[#list + 1] = l end
+        if BM.Categories:Matches(state.cat, l.itemID) then list[#list + 1] = l end
       end
     end
     local page, pages, offset = Paginate(list, state.page)

@@ -369,19 +369,28 @@ function Store:ItemLabel(l)
   return name
 end
 
--- Item category (auction house class and subclass), from data the client
--- has without a server lookup. Returns nil, nil if the client can't say.
-function Store:ItemClass(itemID)
-  local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-  if not instant then return nil, nil end
-  local _, _, _, _, _, classID, subclassID = instant(itemID)
-  return classID, subclassID
+-- Required level and quality. nil until the client has loaded the item.
+function Store:ItemLevelQuality(itemID)
+  local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not info then return nil, nil end
+  local name, _, quality, _, minLevel = info(itemID)
+  if not name then
+    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
+    return nil, nil
+  end
+  return minLevel or 0, quality or 1
 end
 
-function Store:MatchesCategory(l, classID, subclassID)
-  if not classID then return true end
-  local c, sc = self:ItemClass(l.itemID)
-  return c == classID and (subclassID == nil or sc == subclassID)
+-- Level range and minimum rarity (like the auction house: Rare shows Rare and
+-- better). Items the client hasn't loaded yet are left out until they load.
+function Store:MatchesItemFilter(l, filter)
+  if not (filter.minLevel or filter.maxLevel or filter.minQuality) then return true end
+  local level, quality = self:ItemLevelQuality(l.itemID)
+  if not level then return false end
+  if filter.minLevel and level < filter.minLevel then return false end
+  if filter.maxLevel and level > filter.maxLevel then return false end
+  if filter.minQuality and quality < filter.minQuality then return false end
+  return true
 end
 
 -- Items that can never change hands: Bind on Pickup, quest items and
@@ -396,7 +405,7 @@ function Store:UntradeableReason(itemID)
 end
 
 -- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade", seller = nil,
---            classID = 7, subclassID = 6 }
+--            category = node from BM.Categories, minLevel, maxLevel, minQuality }
 function Store:Query(filter)
   filter = filter or {}
   local text = filter.text and filter.text ~= "" and filter.text:lower() or nil
@@ -408,7 +417,8 @@ function Store:Query(filter)
         if not l.deleted and l.kind == kind and (not filter.side or l.side == filter.side) then
           -- Hide items that can't be traded (older clients could post them).
           local ok = not self:UntradeableReason(l.itemID)
-            and self:MatchesCategory(l, filter.classID, filter.subclassID)
+            and BM.Categories:Matches(filter.category, l.itemID)
+            and self:MatchesItemFilter(l, filter)
           if ok and text then
             local itemName = self:ItemName(l.itemID)
             ok = (itemName and itemName:lower():find(text, 1, true))

@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "UI.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "UI.lua" }
 
 math.randomseed(42)
 
@@ -59,6 +59,20 @@ Client.__index = Client
 
 local function noop() end
 BOP_ITEMS = { [19019] = true }
+-- class, type and subtype names, equip slot, quality, required level
+SIM_ITEMS = {
+  [5000] = { class = 4, type = "Armor", sub = "Leather", loc = "INVTYPE_CHEST", q = 2, lvl = 20 },
+  [5001] = { class = 4, type = "Armor", sub = "Cloth", loc = "INVTYPE_CLOAK", q = 3, lvl = 40 },
+  [5002] = { class = 7, type = "Trade Goods", sub = "Explosives", loc = "", q = 1, lvl = 0 },
+  [5003] = { class = 2, type = "Weapon", sub = "One-Handed Swords", loc = "INVTYPE_WEAPON", q = 4, lvl = 60 },
+  [5004] = { class = 0, type = "Consumable", sub = "Potion", loc = "", q = 1, lvl = 10 },
+  [5005] = { class = 0, type = "Consumable", sub = "Consumable", loc = "", q = 1, lvl = 0 },
+}
+function SimItem(id)
+  if SIM_ITEMS[id] then return SIM_ITEMS[id] end
+  if id >= 2300 and id < 2400 then return { class = 7, type = "Trade Goods", sub = "Leather", loc = "", q = 1, lvl = 0 } end
+  return { class = 0, type = "Consumable", sub = "Consumable", loc = "", q = 1, lvl = 0 }
+end
 -- Any method or child of a fake widget is another callable fake, so UI code
 -- like f.TitleText:SetText() runs without a real UI.
 local proxy
@@ -141,15 +155,16 @@ function Client:buildEnv()
   env.Enum = { SendAddonMessageResult = { Success = 0, InvalidPrefix = 1, InvalidMessage = 2,
     AddonMessageThrottle = 3, InvalidChatType = 4, NotInGroup = 5, TargetRequired = 6,
     InvalidChannel = 7, ChannelThrottle = 8, GeneralError = 9 } }
-  -- Fake item data: bindType 1 (BoP) for ids in BOP_ITEMS; class 7 (trade
-  -- goods) subclass 6 (leather) for ids 2300-2399, class 0 otherwise.
+  -- Fake item data: bindType 1 (BoP) for ids in BOP_ITEMS; SIM_ITEMS below.
   env.C_Item = {
     GetItemInfo = function(id)
-      return "Item" .. id, "item:" .. id, 1, 1, 1, "", "", 1, "", 134400, 1, 0, 0, BOP_ITEMS[id] and 1 or 0
+      local it = SimItem(id)
+      return "Item" .. id, "item:" .. id, it.q, 1, it.lvl, it.type, it.sub, 1, it.loc, 134400, 1,
+        it.class, 0, BOP_ITEMS[id] and 1 or 0
     end,
     GetItemInfoInstant = function(id)
-      if id >= 2300 and id < 2400 then return id, "Trade Goods", "Leather", "", 134400, 7, 6 end
-      return id, "Consumable", "Consumable", "", 134400, 0, 0
+      local it = SimItem(id)
+      return id, it.type, it.sub, it.loc, 134400, it.class, 0
     end,
     GetItemIconByID = function() return 134400 end,
     RequestLoadItemDataByID = noop,
@@ -515,12 +530,36 @@ check(V.BM.Store:GetSeller(S.name).listings[rq.n].deleted, "cancelling a request
 S:post(2318, 20, 10)  -- leather
 S.BM.Store:Post(2319, 5, 10, "B") -- leather request
 advance(10)
-local leather = V.BM.Store:Query({ side = "S", classID = 7, subclassID = 6 })
-local allLeather = true
-for _, l in ipairs(leather) do if l.itemID < 2300 or l.itemID >= 2400 then allLeather = false end end
-check(#leather >= 1 and allLeather, "category filter returns only leather for sale")
-check(#V.BM.Store:Query({ side = "B", classID = 7 }) >= 1, "category filter works on requests too")
-check(#V.BM.Store:Query({ side = "S", classID = 9 }) == 0, "an empty category returns nothing")
+for _, id in ipairs({ 5000, 5001, 5002, 5003, 5004, 5005 }) do S:post(id, 1, 100) end
+advance(10)
+local Cat = V.BM.Categories
+local function ids(filter)
+  local out = {}
+  for _, l in ipairs(V.BM.Store:Query(filter)) do out[l.itemID] = true end
+  return out
+end
+local function under(path, side) return ids({ side = side or "S", category = Cat:ByPath(path) }) end
+local r = under("Trade Goods/Leather")
+check(r[2318] and not r[5000], "Trade Goods > Leather has leather, not leather armor")
+r = under("Armor/Leather/Chest")
+check(r[5000] and not r[2318], "Armor > Leather > Chest has the leather chest")
+r = under("Armor/Cloth")
+check(not r[5001] and under("Armor/Miscellaneous/Cloak")[5001], "cloth cloaks sit under Armor > Miscellaneous > Cloak")
+r = under("Consumables/Explosives")
+check(r[5002] and not under("Trade Goods")[5002], "explosives are under Consumables, not Trade Goods")
+check(under("Weapons/One-Handed/One-Handed Swords")[5003] and under("Weapons")[5003], "a sword is under Weapons > One-Handed > Swords")
+check(under("Consumables/Potions")[5004] and under("Consumables/Other")[5005] and not under("Consumables/Other")[5004],
+  "Consumables > Other catches what no other consumable category takes")
+check(under("Trade Goods/Leather", "B")[2319], "categories work on requests too")
+check(next(under("Recipes")) == nil, "an empty category returns nothing")
+local nodes = 0
+local function walk(list) for _, n in ipairs(list) do nodes = nodes + 1 walk(n.children) end end
+walk(Cat.tree)
+check(#Cat.tree == 10 and nodes > 100, "the tree has the 10 top-level categories (" .. nodes .. " in all)")
+r = ids({ side = "S", minLevel = 15, maxLevel = 45 })
+check(r[5000] and r[5001] and not r[5003] and not r[2318], "level 15-45 keeps the level 20 and 40 items only")
+r = ids({ side = "S", minQuality = 3 })
+check(r[5001] and r[5003] and not r[5000] and not r[2318], "Rare or better keeps the rare cloak and epic sword")
 
 print("10c. Window builds and refreshes (fake widgets)")
 local ui_ok, ui_err = pcall(function()
