@@ -432,6 +432,13 @@ advance(10)
 local vl = V.BM.Store:GetSeller(S.name).listings[pl.n]
 check(vl and V.BM.Store:IsPending(vl), "viewer sees the listing as pending")
 check(V.BM.Store:Query({})[#V.BM.Store:Query({})] == vl, "pending listings sort to the bottom")
+do
+  local hit = false
+  for _, l in ipairs(V.BM.Store:Query({ side = "S", text = S.name:sub(2, -2):upper() })) do
+    if l == vl then hit = true end
+  end
+  check(hit, "For Sale search matches part of the seller's name, any case")
+end
 S.BM.Store:Update(pl.n, 3, 4500)
 advance(10)
 vl = V.BM.Store:GetSeller(S.name).listings[pl.n]
@@ -988,6 +995,7 @@ local inTrade = false
 for _, l in ipairs(Cr.BM.Store:Query({ side = "B" })) do if l.kind == "craft" then inTrade = true end end
 check(not inTrade, "craft requests stay out of the For Sale / trade queries")
 check(#Cr.BM.Recipes:Requests(nil, { text = "minor stats" }) == 1, "search finds an enchant request by its name")
+check(#Cr.BM.Recipes:Requests(nil, { text = "rHE" }) == 2, "Requests search matches part of the requester's name, any case")
 
 Cr.BM.UI:BidOnRequest(cbl, 350)
 advance(10)

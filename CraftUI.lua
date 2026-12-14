@@ -85,7 +85,9 @@ local function TreeEntries(counts)
   local out = { { all = true, depth = 0, count = counts.total } }
   local function keep(r)
     if not BM.Recipes:Tradeable(r) then return false end -- binds on pickup: can't be handed over
-    if text and not r.lname:find(text, 1, true) then return false end
+    -- A search matches the recipe name, or any open request for it (the
+    -- requester's name or note), so searching a player shows their recipes.
+    if text and not r.lname:find(text, 1, true) and not counts.spell[r.spell] then return false end
     if not UI:CraftFilterMatches(r) then return false end
     if cv.onlyRequested and not counts.spell[r.spell] then return false end
     return true
