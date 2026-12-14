@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Store.lua", "Comm.lua", "Sync.lua", "UI.lua" }
+local FILES = { "Util.lua", "Core.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "UI.lua" }
 
 math.randomseed(42)
 
@@ -88,7 +88,26 @@ function Client:buildEnv()
     c.printed[#c.printed + 1] = table.concat(parts, " ")
   end
   env.geterrorhandler = function() return function(e) error(e, 2) end end
-  env.hooksecurefunc = noop
+  env.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+  env.date = os.date
+  env.ERR_TRADE_COMPLETE = "Trade complete."
+  env.OKAY = "Okay"
+  env.StaticPopup_Show = function(_, text) c.popups = c.popups or {} table.insert(c.popups, text) end
+  -- Real post-hooks, so the addon's hooks on SendMail etc. run in the sim.
+  env.hooksecurefunc = function(a, b, cfn)
+    local tbl, name, fn = env, a, b
+    if type(a) == "table" then tbl, name, fn = a, b, cfn end
+    local orig = tbl[name]
+    tbl[name] = function(...) local r = { orig(...) } fn(...) return unpack(r) end
+  end
+  -- Fake inventory: c.bags[itemID] = count, c.bankItems[itemID] = count
+  c.bags, c.bankItems, c.mailSlots, c.tradeSlots = c.bags or {}, c.bankItems or {}, {}, {}
+  local function link(id) return id and ("|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[Item" .. id .. "]|h|r") end
+  env.GetSendMailItemLink = function(i) return link(c.mailSlots[i]) end
+  env.SendMail = function() end
+  env.GetTradePlayerItemLink = function(i) return link(c.tradeSlots[i]) end
+  env.GetNumBuybackItems = function() return c.buyback and 1 or 0 end
+  env.GetBuybackItemLink = function() return link(c.buyback) end
   env.GetTime = function() return clock end
   env.GetServerTime = function() return SERVER_EPOCH + math.floor(clock) end
   env.time = env.GetServerTime
@@ -105,7 +124,9 @@ function Client:buildEnv()
     GetItemInfo = function(id) return "Item" .. id, "item:" .. id, 1 end,
     GetItemIconByID = function() return 134400 end,
     RequestLoadItemDataByID = noop,
-    GetItemCount = function() return 0 end,
+    GetItemCount = function(id, includeBank)
+      return (c.bags[id] or 0) + (includeBank and (c.bankItems[id] or 0) or 0)
+    end,
   }
   env.C_Timer = {
     After = function(d, fn) schedule(clock + d, fn, c) end,
@@ -326,6 +347,83 @@ check(#crowd[40].BM.Store:Query({}) == 200, "a newcomer sees all 200 listings, i
 local chMsgs = (net.byDist.CHANNEL or 0) - before.channel
 print(string.format("       channel messages in this scenario: %d (%.1f per minute over %d min)",
   chMsgs, chMsgs / ((clock - start + 180) / 60), (clock - start + 180) / 60))
+
+print("8. Pending, edit and sold propagate; pending expires after 24h")
+local S, V = crowd[11], crowd[12]
+local pl = S:post(7070, 4, 5000)
+advance(10)
+S.BM.Store:SetPending(pl.n, true)
+advance(10)
+local vl = V.BM.Store:GetSeller(S.name).listings[pl.n]
+check(vl and V.BM.Store:IsPending(vl), "viewer sees the listing as pending")
+check(V.BM.Store:Query({})[#V.BM.Store:Query({})] == vl, "pending listings sort to the bottom")
+S.BM.Store:Update(pl.n, 3, 4500)
+advance(10)
+vl = V.BM.Store:GetSeller(S.name).listings[pl.n]
+check(vl.price == 4500 and vl.count == 3 and not V.BM.Store:IsPending(vl), "edit relists with the new price and clears pending")
+S.BM.Store:SetPending(pl.n, true)
+advance(25 * 3600)
+vl = V.BM.Store:GetSeller(S.name).listings[pl.n]
+check(vl and not vl.deleted and not V.BM.Store:IsPending(vl), "pending returns to for-sale after 24 hours")
+S.BM.Store:Remove(pl.n, "sold")
+advance(10)
+check(V.BM.Store:GetSeller(S.name).listings[pl.n].deleted, "mark sold removes it for the viewer")
+check(S.env.BlackMarketDB.history[#S.env.BlackMarketDB.history].reason == "sold", "sale recorded in the seller's history")
+
+print("9. Bag and bank tracking")
+local T = crowd[13]
+T.bags[2770] = 6
+local tl = T:post(2770, 10, 100)
+local bags = T.BM.Inventory:BagCount(2770)
+local bank, known = T.BM.Inventory:BankCount(2770)
+check(bags == 6 and bank == 0 and not known, "bags counted; bank unknown before any bank visit")
+T.bankItems[2770] = 4
+T:fire("BANKFRAME_OPENED")
+T:fire("BANKFRAME_CLOSED")
+T.bankItems[2770] = 0 -- the live API stops reporting the bank away from it
+bank, known = T.BM.Inventory:BankCount(2770)
+check(bank == 4 and known, "bank count remembered from the last bank visit")
+
+print("10. Auto-cancel and warnings")
+T.mailSlots[1] = 2770
+T:fire("MAIL_SHOW")
+T:fire("MAIL_SEND_INFO_UPDATE")
+check(T.popups and #T.popups == 1 and T.popups[1]:find("mail it"), "warning shown when a listed item is attached to mail")
+T:fire("MAIL_SEND_INFO_UPDATE")
+check(#T.popups == 1, "warning shown once per item per mailbox visit")
+T.env.SendMail("Someone", "hi", "")
+T:fire("MAIL_SEND_SUCCESS")
+check(T.BM.Store:GetSeller(T.name).listings[tl.n].deleted, "mail sent cancels the listing")
+T:fire("MAIL_CLOSED")
+advance(10)
+check(V.BM.Store:GetSeller(T.name).listings[tl.n].deleted, "the cancellation reaches other players")
+
+local wtb = T.BM.Store:Post(2771, 5, 100, "B")
+T.mailSlots[1] = 2771
+T:fire("MAIL_SHOW") T:fire("MAIL_SEND_INFO_UPDATE") T.env.SendMail("x", "y", "") T:fire("MAIL_SEND_SUCCESS") T:fire("MAIL_CLOSED")
+check(not T.BM.Store:GetSeller(T.name).listings[wtb.n].deleted, "wanted listings are not cancelled by mailing that item")
+
+T.bags[2772] = 5
+local vend = T:post(2772, 5, 100)
+T:fire("MERCHANT_SHOW")
+T.bags[2772] = 0
+T.buyback = 2772
+T:fire("BAG_UPDATE_DELAYED")
+T:fire("MERCHANT_CLOSED")
+check(T.BM.Store:GetSeller(T.name).listings[vend.n].deleted, "selling to a vendor cancels the listing")
+
+T.bags[2773] = 5
+local tr = T:post(2773, 5, 100)
+T.env.UnitName = function(u) if u == "player" then return T.name elseif u == "NPC" then return "Buyer" end end
+T.env.BlackMarketDB.contacts.Buyer = { key = tr.key, time = 0 }
+T:fire("TRADE_SHOW")
+T.tradeSlots[1] = 2773
+T:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
+check(T.popups[#T.popups]:find("marks the listing as sold"), "trading the contacted buyer says it will be marked sold")
+T:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
+T:fire("TRADE_CLOSED")
+local h = T.env.BlackMarketDB.history
+check(T.BM.Store:GetSeller(T.name).listings[tr.n].deleted and h[#h].reason == "sold", "completed trade with the buyer marks it sold")
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",
