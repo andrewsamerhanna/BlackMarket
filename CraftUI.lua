@@ -14,9 +14,9 @@ local _, BM = ...
 local U = BM.Util
 local UI = BM.UI
 
-local TREE_W, TREE_H, TREE_LINES = 210, 15, 22
-local DETAIL_H = 190
-local LIST_ROWS = 5
+local TREE_W, TREE_H, TREE_LINES = 210, 15, 26
+local DETAIL_H = 230
+local LIST_ROWS = 6
 local REAGENT_LINES = 8
 
 local cv = {           -- view state

@@ -6,9 +6,9 @@ local U = BM.Util
 local UI = {}
 BM.UI = UI
 
-local ROWS = 12
+local ROWS = 14
 local ROW_H = 26
-local WIDTH, HEIGHT = 960, 470
+local WIDTH, HEIGHT = 960, 530
 local CAT_W = 170     -- category list on the left of Browse
 local CAT_LINES = 21
 local CAT_H = 15
@@ -40,6 +40,35 @@ local function Button(parent, text, w, h, small)
   end
   b:SetText(text)
   return b
+end
+
+-- The tab or view you're on: the button stays lit (gold wash, gold bar
+-- underneath, white text) instead of greying out like a disabled one.
+local function SetSelected(b, on)
+  if not b.selGlow then
+    local g = b:CreateTexture(nil, "OVERLAY")
+    g:SetPoint("TOPLEFT", 3, -3)
+    g:SetPoint("BOTTOMRIGHT", -3, 3)
+    g:SetColorTexture(1, 0.82, 0, 0.25)
+    g:SetBlendMode("ADD")
+    local bar = b:CreateTexture(nil, "OVERLAY")
+    bar:SetPoint("BOTTOMLEFT", 4, 3)
+    bar:SetPoint("BOTTOMRIGHT", -4, 3)
+    bar:SetHeight(2)
+    bar:SetColorTexture(1, 0.82, 0, 1)
+    b.selGlow, b.selBar = g, bar
+    b.baseFont = b:GetNormalFontObject()
+  end
+  b:Enable()
+  b.selGlow:SetShown(on)
+  b.selBar:SetShown(on)
+  if on then
+    b:LockHighlight()
+    b:SetNormalFontObject(GameFontHighlight)
+  else
+    b:UnlockHighlight()
+    if b.baseFont then b:SetNormalFontObject(b.baseFont) end
+  end
 end
 
 -- Two-click confirm without a popup (Blizzard StaticPopups can taint).
@@ -1039,13 +1068,13 @@ local function RoleSwitch(parent, key, sellerText, buyerText)
   f.buyer:SetPoint("LEFT", f.seller, "RIGHT", 4, 0)
   f.seller:SetScript("OnClick", function() state[key] = "seller" UI:Refresh() end)
   f.buyer:SetScript("OnClick", function() state[key] = "buyer" UI:Refresh() end)
-  -- Disabled button = the view you're on. Counts flag deals waiting for you.
+  -- Lit button = the view you're on. Counts flag deals waiting for you.
   function f:Set(role, sellerWaiting, buyerWaiting)
     local function label(text, n) return n and n > 0 and (text .. " |cffffd000(" .. n .. "!)|r") or text end
     self.seller:SetText(label(sellerText, sellerWaiting))
     self.buyer:SetText(label(buyerText, buyerWaiting))
-    self.seller:SetEnabled(role ~= "seller")
-    self.buyer:SetEnabled(role ~= "buyer")
+    SetSelected(self.seller, role == "seller")
+    SetSelected(self.buyer, role == "buyer")
   end
   return f
 end
@@ -1183,7 +1212,7 @@ end
 -- delivery (mail or direct trade, where to meet), price offers both ways,
 -- whisper and dismiss.
 ----------------------------------------------------------------------
-local NEG_ROWS, NEG_ROW_H = 8, 24
+local NEG_ROWS, NEG_ROW_H = 10, 24
 local NEG_COLS = {
   { "name", "Item / Player", 230 }, { "count", "Qty", 40 }, { "listed", "Listed price", 105 },
   { "deal", "Offer", 165 }, { "delivery", "Delivery", 170 }, { "status", "Status", 125 }, { "last", "Last message", 85 },
@@ -1520,8 +1549,8 @@ function UI:Refresh()
   if state.tab == "browse" then
     local p = panels.browse
     p.rarity:SetText(RarityText(state.quality))
-    p.sell:SetEnabled(state.side ~= "S")
-    p.buy:SetEnabled(state.side ~= "B")
+    SetSelected(p.sell, state.side ~= "B")
+    SetSelected(p.buy, state.side == "B")
     p.saleView:SetShown(state.side ~= "B")
     for _, w in ipairs({ p.skillLabel, p.minSkill, p.skillDash, p.maxSkill }) do w:SetShown(state.side == "B") end
     p.craftView:SetShown(state.side == "B")
@@ -1596,7 +1625,7 @@ function UI:ShowTab(name)
   if name ~= "post" and post.editing then self:EndEdit() end
   state.tab = name
   for k, p in pairs(panels) do p:SetShown(k == name) end
-  for k, t in pairs(tabs) do t:SetEnabled(k ~= name) end
+  for k, t in pairs(tabs) do SetSelected(t, k == name) end
   self:Refresh()
 end
 
