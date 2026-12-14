@@ -37,7 +37,6 @@ local digestReplyTo = {}    -- [peer] = time, for whisper digests
 local nextDigestAt = 0
 local lastSameDigest = 0
 local warnedNewer = false
-local lastYTo = {}          -- [owner] = time we last told them they're behind
 local bumping = false
 
 local function Me() return BM:Me() end
@@ -156,7 +155,7 @@ end
 handlers.Y = function(f, dist, sender)
   local seller, seq = BM.NormalizeName(f[3]), U.ToInt(f[4], 0)
   if seller ~= Me() then return end
-  if seq >= BM.Store:SellerSeq(Me()) then
+  if seq > BM.Store:SellerSeq(Me()) then
     BM:Debug(sender .. " holds us at seq " .. seq .. ", bumping past it")
     Sync:OwnSeqBehind(seq)
   end
@@ -166,7 +165,7 @@ handlers.L = function(f, dist, sender)
   local l = BM.Store:FromWire(f, 3)
   if not l then return end
   if l.seller == Me() then
-    if sender ~= Me() and l.seq >= BM.Store:SellerSeq(Me()) then Sync:OwnSeqBehind(l.seq) end
+    if sender ~= Me() and l.seq > BM.Store:SellerSeq(Me()) then Sync:OwnSeqBehind(l.seq) end
     return
   end
   local key = sender .. "|" .. l.seller
@@ -181,14 +180,6 @@ handlers.L = function(f, dist, sender)
   end
   batch.time = GetTime()
   BM.Store:Apply(l, sender)
-  if sender == l.seller then
-    local held = BM.Store:SellerSeq(l.seller)
-    if held > l.seq and (not lastYTo[sender] or GetTime() - lastYTo[sender] > 30) then
-      -- The owner is behind our copy of them (lost SavedVariables?). Tell them.
-      lastYTo[sender] = GetTime()
-      BM.Comm:Whisper(sender, Send("Y", l.seller, held), 2)
-    end
-  end
 end
 
 handlers.E = function(f, dist, sender)
@@ -269,7 +260,7 @@ handlers.B = function(f, dist, sender)
   local pulls = 0
   for i = 4, #f - 1, 2 do
     local seller, seq = BM.NormalizeName(f[i]), U.ToInt(f[i + 1], 0)
-    if seller == Me() and seq >= BM.Store:SellerSeq(Me()) and seq > 0 then
+    if seller == Me() and seq > BM.Store:SellerSeq(Me()) and seq > 0 then
       Sync:OwnSeqBehind(seq)
     elseif seller and seller ~= Me() and seq > BM.Store:SellerSeq(seller) then
       SchedulePull(seller, sender, seq)
