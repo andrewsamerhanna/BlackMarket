@@ -111,9 +111,10 @@ end
 -- up from those in the bottom), and is clamped to the screen edges.
 function U.TipOwner(owner)
   local tip = GameTooltip
-  local x, y = owner.GetCenter and owner:GetCenter()
-  local w, h = UIParent and UIParent:GetWidth(), UIParent and UIParent:GetHeight()
-  if type(x) ~= "number" or type(w) ~= "number" then
+  local x, y, w, h
+  if owner.GetCenter then x, y = owner:GetCenter() end
+  if UIParent then w, h = UIParent:GetWidth(), UIParent:GetHeight() end
+  if type(x) ~= "number" or type(y) ~= "number" or type(w) ~= "number" or type(h) ~= "number" then
     tip:SetOwner(owner, "ANCHOR_RIGHT")
     return
   end
