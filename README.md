@@ -90,7 +90,7 @@ Drag it to move it around the minimap edge; its spot is saved per character.
 | --- | --- |
 | `/bm` (or `/bm show`) | Opens or closes the Black Market window. |
 | `/bm status` | Prints how many listings you have cached, from how many sellers and how many are yours, plus the sync state and how many other Black Market users you've heard from in the last hour. |
-| `/bm sync` | Asks other players for updates right now instead of waiting for the next automatic sync. Use it if the board looks out of date. |
+| `/bm sync` | Asks other players for updates right now instead of waiting for the next automatic sync. Use it if the board looks out of date. The *Sync* button at the bottom of the window does the same. |
 | `/bm diag` | Prints sync diagnostics: your name as the addon sees it, the hidden channel's state and probe result, message backoff and queue, trial and guild status, recent peers and the last few messages received. Send this output when reporting a sync problem. |
 | `/bm channel on\|off` | Turns the hidden sync channel on or off. Off means syncing only through your guild and whispers. Takes effect after `/reload`. |
 | `/bm minimap` | Hides or shows the minimap button. |

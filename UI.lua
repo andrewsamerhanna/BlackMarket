@@ -1001,6 +1001,22 @@ function UI:Build()
     prev = b
   end
 
+  -- Same as /bm sync. Rests 10 seconds after a click so it can't flood the channel.
+  local sync = Button(frame, "Sync", 70, 24)
+  sync:SetPoint("LEFT", prev, "RIGHT", 16, 0)
+  sync:SetScript("OnClick", function(self)
+    BM:RequestSync()
+    self:Disable()
+    C_Timer.After(10, function() self:Enable() end)
+  end)
+  sync:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Ask other players for updates now (same as /bm sync).", 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  sync:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  frame.sync = sync
+
   frame.status = Label(frame, "", "GameFontDisableSmall")
   frame.status:SetPoint("BOTTOMRIGHT", -14, 12)
 

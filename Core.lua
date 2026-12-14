@@ -194,6 +194,13 @@ BM:RegisterEvent("TRADE_SHOW", function()
   end
 end)
 
+-- Ask peers for updates now (/bm sync and the window's Sync button).
+function BM:RequestSync()
+  BM.Sync:BroadcastHello(true)
+  BM.Sync:BroadcastDigest(true)
+  BM:Print("Sync requested.")
+end
+
 ----------------------------------------------------------------------
 -- Slash commands
 ----------------------------------------------------------------------
@@ -211,9 +218,7 @@ SlashCmdList.BLACKMARKET = function(msg)
   elseif cmd == "diag" then
     BM.Comm:PrintDiagnostics()
   elseif cmd == "sync" then
-    BM.Sync:BroadcastHello(true)
-    BM.Sync:BroadcastDigest(true)
-    BM:Print("Sync requested.")
+    BM:RequestSync()
   elseif cmd == "channel" then
     BM.db.settings.useChannel = (rest ~= "off")
     BM:Print("Channel sync " .. (BM.db.settings.useChannel and "on" or "off") .. ". /reload to apply.")
