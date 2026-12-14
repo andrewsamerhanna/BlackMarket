@@ -381,15 +381,15 @@ function Store:ItemLevelQuality(itemID)
   return minLevel or 0, quality or 1
 end
 
--- Level range and minimum rarity (like the auction house: Rare shows Rare and
--- better). Items the client hasn't loaded yet are left out until they load.
+-- Level range and rarity (exact: Rare shows only Rare). Items the client
+-- hasn't loaded yet are left out until they load.
 function Store:MatchesItemFilter(l, filter)
-  if not (filter.minLevel or filter.maxLevel or filter.minQuality) then return true end
+  if not (filter.minLevel or filter.maxLevel or filter.quality) then return true end
   local level, quality = self:ItemLevelQuality(l.itemID)
   if not level then return false end
   if filter.minLevel and level < filter.minLevel then return false end
   if filter.maxLevel and level > filter.maxLevel then return false end
-  if filter.minQuality and quality < filter.minQuality then return false end
+  if filter.quality and quality ~= filter.quality then return false end
   return true
 end
 
@@ -405,7 +405,7 @@ function Store:UntradeableReason(itemID)
 end
 
 -- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade", seller = nil,
---            category = node from BM.Categories, minLevel, maxLevel, minQuality }
+--            category = node from BM.Categories, minLevel, maxLevel, quality }
 function Store:Query(filter)
   filter = filter or {}
   local text = filter.text and filter.text ~= "" and filter.text:lower() or nil

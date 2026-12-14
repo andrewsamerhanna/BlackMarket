@@ -28,12 +28,13 @@ The window works like the auction house.
   note. Switch between *For Sale* and *Requests*. Pick a category on the left
   (Weapons > One-Handed > Daggers, Armor > Leather > Chest, Trade Goods > Herb...) to
   narrow the list; a category opens to show its subcategories, with counts. Set a
-  required *Level* range, and a *Rarity* (left-click for higher, right-click for lower;
-  like the auction house, "Rare or better" includes Epic and Legendary). Click
+  required *Level* range, and pick a *Rarity* from its dropdown (exact: *Rare* shows
+  only Rare items). Click
   *Price each* or *Age* to sort. *Contact* opens a
   whisper to the seller (or requester) with the item, quantity and price filled in.
 - **Post**: drop an item on the slot or Shift-click it in your bags, then set the
-  quantity and the price per item, and click *Post listing*. It shows how many you
+  quantity (*Max* fills in everything you have of it in your bags) and the price per
+  item, and click *Post listing*. It shows how many you
   have and the lowest price on the board. Items that can't be traded (Bind on Pickup,
   quest, account-bound) can't be posted at all, and soulbound items can't be listed
   for sale.

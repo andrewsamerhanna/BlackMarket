@@ -17,7 +17,7 @@ local frame
 local panels = {}
 local tabs = {}
 local state = { tab = "browse", side = "S", sort = "updated", text = "", page = 1, minePage = 1,
-  cat = nil, catOffset = 0, minLevel = nil, maxLevel = nil, quality = 1 }
+  cat = nil, catOffset = 0, minLevel = nil, maxLevel = nil, quality = nil }
 
 ----------------------------------------------------------------------
 -- Small widget helpers
@@ -333,17 +333,50 @@ local function BuildCategories(p, height)
   return pane
 end
 
--- Rarity filter: like the auction house, a rarity shows that rarity and better.
-local RARITIES = { { 0, "Poor" }, { 1, "Common" }, { 2, "Uncommon" }, { 3, "Rare" }, { 4, "Epic" }, { 5, "Legendary" } }
+-- Rarity filter: exact match (Rare shows only Rare). nil means any.
+local RARITIES = { { nil, "Any rarity" }, { 0, "Poor" }, { 1, "Common" }, { 2, "Uncommon" }, { 3, "Rare" },
+  { 4, "Epic" }, { 5, "Legendary" } }
 
 local function RarityText(q)
   local name = "Any rarity"
   for _, r in ipairs(RARITIES) do
-    if r[1] == q and q > 0 then name = r[2] .. (q < 5 and " or better" or "") end
+    if r[1] ~= nil and r[1] == q then name = r[2] end
   end
-  local color = q > 0 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+  local color = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
   if color and color.hex then return color.hex .. name .. "|r" end
   return name
+end
+
+-- Our own small dropdown. Blizzard's UIDropDownMenu is shared by the whole UI
+-- and is a well known source of taint, so we don't touch it.
+local function Dropdown(parent, width, options, onPick)
+  local d = Button(parent, "", width, 22, true)
+  local arrow = d:CreateTexture(nil, "OVERLAY")
+  arrow:SetSize(14, 14)
+  arrow:SetPoint("RIGHT", -6, -1)
+  arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+  local menu = CreateFrame("Frame", nil, d, "TooltipBackdropTemplate")
+  menu:SetPoint("TOPLEFT", d, "BOTTOMLEFT", 0, -2)
+  menu:SetSize(width, #options * 18 + 12)
+  menu:SetFrameStrata("FULLSCREEN_DIALOG")
+  menu:EnableMouse(true)
+  menu:Hide()
+  for i, opt in ipairs(options) do
+    local b = CreateFrame("Button", nil, menu)
+    b:SetSize(width - 12, 18)
+    b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 18)
+    b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    local t = Label(b, RarityText(opt[1]), "GameFontHighlightSmall")
+    t:SetPoint("LEFT", 6, 0)
+    b:SetScript("OnClick", function()
+      menu:Hide()
+      onPick(opt[1])
+    end)
+  end
+  d:SetScript("OnClick", function() menu:SetShown(not menu:IsShown()) end)
+  d:SetScript("OnHide", function() menu:Hide() end)
+  d.menu = menu
+  return d
 end
 
 ----------------------------------------------------------------------
@@ -383,23 +416,12 @@ local function BuildBrowse(parent)
   p.minLevel:HookScript("OnTextChanged", LevelChanged)
   p.maxLevel:HookScript("OnTextChanged", LevelChanged)
 
-  -- Rarity: left click for higher, right click for lower.
-  p.rarity = Button(p, "", 140, 22, true)
-  p.rarity:SetPoint("LEFT", p.maxLevel, "RIGHT", 12, 0)
-  p.rarity:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  p.rarity:SetScript("OnClick", function(_, button)
-    local q = state.quality + (button == "RightButton" and -1 or 1)
-    if q > 5 then q = 1 elseif q < 1 then q = 5 end
+  p.rarity = Dropdown(p, 120, RARITIES, function(q)
     state.quality = q
     state.page = 1
     UI:Refresh()
   end)
-  p.rarity:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Rarity: left-click for higher, right-click for lower.", 1, 1, 1, 1, true)
-    GameTooltip:Show()
-  end)
-  p.rarity:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  p.rarity:SetPoint("LEFT", p.maxLevel, "RIGHT", 12, 0)
 
   p.sell = Button(p, "For Sale", 90)
   p.sell:SetPoint("LEFT", p.rarity, "RIGHT", 16, 0)
@@ -460,8 +482,10 @@ local function SetPostItem(itemID)
     p.slot.icon:SetTexture(nil)
     p.itemName:SetText("Drop an item here, or Shift-click one in your bags")
     p.hint:SetText("")
+    p.max:Disable()
     return
   end
+  p.max:Enable()
   p.slot.icon:SetTexture(BM.Store:ItemIcon(itemID))
   p.itemName:SetText(ItemLink(itemID) or ("item:" .. itemID))
   local inBags = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID)) or (GetItemCount and GetItemCount(itemID)) or 0
@@ -525,6 +549,14 @@ local function BuildPost(parent)
   qtyLabel:SetPoint("TOPLEFT", 24, y)
   p.qty = EditBox(p, 70, true)
   p.qty:SetPoint("TOPLEFT", 130, y + 4)
+  -- Max: everything of this item in your bags.
+  p.max = Button(p, "Max", 50, 22)
+  p.max:SetPoint("LEFT", p.qty, "RIGHT", 6, 0)
+  p.max:SetScript("OnClick", function()
+    if not post.itemID then return end
+    local n = BM.Inventory:BagCount(post.itemID)
+    if n > 0 then p.qty:SetText(n) end
+  end)
 
   y = y - 34
   local priceLabel = Label(p, "Price each")
@@ -772,7 +804,7 @@ function UI:Refresh()
   if state.tab == "browse" then
     local p = panels.browse
     local all = BM.Store:Query({ text = state.text, side = state.side, sort = state.sort,
-      minLevel = state.minLevel, maxLevel = state.maxLevel, minQuality = state.quality > 1 and state.quality or nil })
+      minLevel = state.minLevel, maxLevel = state.maxLevel, quality = state.quality })
     p.categories:Fill(CategoryEntries(all))
     p.rarity:SetText(RarityText(state.quality))
     local list = all
