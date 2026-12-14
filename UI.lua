@@ -42,20 +42,20 @@ local function Button(parent, text, w, h, small)
   return b
 end
 
--- The tab or view you're on: the button stays lit (gold wash, gold bar
--- underneath, white text) instead of greying out like a disabled one.
+-- The tab or view you're on: the button stays lit (faint gold tint, gold
+-- bar underneath, white text) instead of greying out like a disabled one.
 local function SetSelected(b, on)
   if not b.selGlow then
     local g = b:CreateTexture(nil, "OVERLAY")
     g:SetPoint("TOPLEFT", 3, -3)
     g:SetPoint("BOTTOMRIGHT", -3, 3)
-    g:SetColorTexture(1, 0.82, 0, 0.25)
-    g:SetBlendMode("ADD")
+    g:SetColorTexture(1, 0.82, 0, 0.12)
+    g:SetBlendMode("BLEND")
     local bar = b:CreateTexture(nil, "OVERLAY")
     bar:SetPoint("BOTTOMLEFT", 4, 3)
     bar:SetPoint("BOTTOMRIGHT", -4, 3)
     bar:SetHeight(2)
-    bar:SetColorTexture(1, 0.82, 0, 1)
+    bar:SetColorTexture(0.8, 0.65, 0, 0.7)
     b.selGlow, b.selBar = g, bar
     b.baseFont = b:GetNormalFontObject()
   end
@@ -63,10 +63,8 @@ local function SetSelected(b, on)
   b.selGlow:SetShown(on)
   b.selBar:SetShown(on)
   if on then
-    b:LockHighlight()
     b:SetNormalFontObject(GameFontHighlight)
   else
-    b:UnlockHighlight()
     if b.baseFont then b:SetNormalFontObject(b.baseFont) end
   end
 end
