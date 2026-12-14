@@ -20,11 +20,15 @@ local MAX_MSG = 255
 local CHUNK = 250          -- payload per message after the 3-byte frame header
 local CPS, BURST = 800, 2400
 local CHANNEL_MIN_GAP = 1.0   -- seconds between our channel sends; whispers are not paced by this
-local CHANNEL_BACKOFF_MIN, CHANNEL_BACKOFF_MAX = 60, 900
+-- Short and jittered: the channel limit is shared, so a refusal usually means
+-- a burst from everyone, not that we're blocked. Long backoffs left players
+-- deaf to the channel for up to 15 minutes in the load test.
+local CHANNEL_BACKOFF_MIN, CHANNEL_BACKOFF_MAX = 10, 120
 local PROBE_TIMEOUT = 12
 local REASSEMBLY_TIMEOUT = 30
 
 local queues = { {}, {} }  -- [1] urgent (own changes, replies), [2] bulk (relays, gossip)
+local held = {}            -- our own channel frames waiting out a refusal backoff
 local tokens, lastRefill = BURST, 0
 local channelNextOK, channelBackoff = 0, 0  -- refusal backoff: channel frames are dropped until then
 local channelGapUntil = 0                  -- pacing: channel frames wait until then
@@ -64,6 +68,10 @@ function Comm:ChannelId()
   if not self.channelName then return 0 end
   local id = GetChannelName(self.channelName)
   return id or 0
+end
+
+function Comm:ChannelJoined()
+  return self.channelState == "ok" and self:ChannelId() > 0
 end
 
 function Comm:ChannelUsable()
@@ -108,12 +116,15 @@ end
 --   "F"/"M"/"L" .. id(2 hex) .. part  first / middle / last frame
 function Comm:Send(dist, target, body, prio)
   if BM.isTrial then return false end
+  prio = prio or 2
   if dist == "CHANNEL" then
-    if not self:ChannelUsable() then return false end
+    -- While backing off, only our own changes (prio 1) queue; they go out
+    -- when the backoff ends.
+    if not (self:ChannelUsable() or (prio == 1 and self:ChannelJoined())) then return false end
     target = nil
   end
-  prio = prio or 2
   local q = queues[prio]
+  if dist == "CHANNEL" and not self:ChannelUsable() then q = held end
   if #body + 1 <= MAX_MSG then
     q[#q + 1] = { dist = dist, target = target, text = "S" .. body }
   else
@@ -139,7 +150,7 @@ end
 -- Reach as many peers as we can with one small message.
 function Comm:Broadcast(body, prio)
   self.lastBroadcast = GetTime_() -- Presence skips its heartbeat while we're talking anyway
-  if self:ChannelUsable() then
+  if self:ChannelUsable() or (prio == 1 and self:ChannelJoined()) then
     return self:Send("CHANNEL", nil, body, prio)
   end
   local sent = false
@@ -163,15 +174,23 @@ end
 
 function Comm:ChannelRefused(reason)
   channelBackoff = channelBackoff == 0 and CHANNEL_BACKOFF_MIN or math.min(channelBackoff * 2, CHANNEL_BACKOFF_MAX)
-  channelNextOK = GetTime_() + channelBackoff
-  DropChannelFrames(queues[1])
+  channelNextOK = GetTime_() + channelBackoff * (0.5 + math.random())
+  -- Gossip is re-sent later anyway. Our own changes (queue 1) wait for the
+  -- backoff to end, or nobody hears them until the next digest round.
   DropChannelFrames(queues[2])
+  for i = #queues[1], 1, -1 do -- set our own aside so whispers behind them aren't stuck
+    if queues[1][i].dist == "CHANNEL" then table.insert(held, 1, table.remove(queues[1], i)) end
+  end
   BM:Debug("channel refused (" .. tostring(reason) .. "), backing off " .. channelBackoff .. "s")
 end
 
 function Comm:Pump()
   if InLockdown() then return end
   Refill()
+  if held[1] and GetTime_() >= channelNextOK then
+    for i = #held, 1, -1 do table.insert(queues[1], 1, held[i]) end
+    held = {}
+  end
   for p = 1, #queues do
     local q = queues[p]
     while q[1] do
@@ -208,7 +227,7 @@ function Comm:Pump()
       end
     end
   end
-  if not queues[1][1] and not queues[2][1] and ticker then
+  if not queues[1][1] and not queues[2][1] and not held[1] and ticker then
     ticker:Cancel()
     ticker = nil
   end
@@ -312,6 +331,12 @@ function Comm:Probe()
   local id = self:ChannelId()
   local ok, res = pcall(C_ChatInfo.SendAddonMessage, self.PREFIX, "SP^" .. probeNonce, "CHANNEL", id)
   self.probeResult = ok and tostring(res) or ("error: " .. tostring(res))
+  if ok and IsThrottle(res) then
+    -- A busy channel, not a blocked one: try again shortly.
+    self.channelState = "joining"
+    C_Timer.After(10 + math.random() * 20, function() Comm:Probe() end)
+    return
+  end
   if not IsSuccess(ok, res) then
     self.channelState = "blocked"
   end
