@@ -372,7 +372,7 @@ end
 local RARITIES = { { nil, "Any rarity" }, { 0, "Poor" }, { 1, "Common" }, { 2, "Uncommon" }, { 3, "Rare" },
   { 4, "Epic" }, { 5, "Legendary" } }
 
-local function RarityText(q)
+local function QualityName(q)
   local name = "Any rarity"
   for _, r in ipairs(RARITIES) do
     if r[1] ~= nil and r[1] == q then name = r[2] end
@@ -382,9 +382,22 @@ local function RarityText(q)
   return name
 end
 
--- Our own small dropdown. Blizzard's UIDropDownMenu is shared by the whole UI
--- and is a well known source of taint, so we don't touch it.
-local function Dropdown(parent, width, options, onPick)
+-- Button text for the ticked set: "Any rarity", "Rare", or "Uncommon +2".
+local function RarityText(set)
+  local ticked = {}
+  for _, r in ipairs(RARITIES) do
+    if r[1] ~= nil and set and set[r[1]] then ticked[#ticked + 1] = r[1] end
+  end
+  if #ticked == 0 then return "Any rarity" end
+  return QualityName(ticked[1]) .. (#ticked > 1 and (" +" .. (#ticked - 1)) or "")
+end
+
+-- Our own small multi-select dropdown. Blizzard's UIDropDownMenu is shared by
+-- the whole UI and is a well known source of taint, so we don't touch it.
+-- Ticking rarities adds them to the set; "Any rarity" clears it. The menu
+-- stays open while ticking and closes on a second click of the button.
+-- onChange(set) gets the new set (nil when empty).
+local function Dropdown(parent, width, options, getSet, onChange)
   local d = Button(parent, "", width, 22, true)
   local arrow = d:CreateTexture(nil, "OVERLAY")
   arrow:SetSize(14, 14)
@@ -396,19 +409,39 @@ local function Dropdown(parent, width, options, onPick)
   menu:SetFrameStrata("FULLSCREEN_DIALOG")
   menu:EnableMouse(true)
   menu:Hide()
+  local checks = {}
+  local function Update()
+    local set = getSet()
+    for i, opt in ipairs(options) do
+      if opt[1] == nil then checks[i]:SetShown(set == nil or next(set) == nil)
+      else checks[i]:SetShown(set ~= nil and set[opt[1]] == true) end
+    end
+  end
   for i, opt in ipairs(options) do
     local b = CreateFrame("Button", nil, menu)
     b:SetSize(width - 12, 18)
     b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 18)
     b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    local t = Label(b, RarityText(opt[1]), "GameFontHighlightSmall")
-    t:SetPoint("LEFT", 6, 0)
+    local check = b:CreateTexture(nil, "OVERLAY")
+    check:SetSize(14, 14)
+    check:SetPoint("LEFT", 2, 0)
+    check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    checks[i] = check
+    local t = Label(b, QualityName(opt[1]), "GameFontHighlightSmall")
+    t:SetPoint("LEFT", 20, 0)
     b:SetScript("OnClick", function()
-      menu:Hide()
-      onPick(opt[1])
+      local set
+      if opt[1] ~= nil then
+        set = {}
+        for k, v in pairs(getSet() or {}) do set[k] = v end
+        set[opt[1]] = not set[opt[1]] or nil
+        if next(set) == nil then set = nil end
+      end
+      onChange(set)
+      Update()
     end)
   end
-  d:SetScript("OnClick", function() menu:SetShown(not menu:IsShown()) end)
+  d:SetScript("OnClick", function() Update() menu:SetShown(not menu:IsShown()) end)
   d:SetScript("OnHide", function() menu:Hide() end)
   d.menu = menu
   return d
@@ -451,8 +484,8 @@ local function BuildBrowse(parent)
   p.minLevel:HookScript("OnTextChanged", LevelChanged)
   p.maxLevel:HookScript("OnTextChanged", LevelChanged)
 
-  p.rarity = Dropdown(p, 120, RARITIES, function(q)
-    state.quality = q
+  p.rarity = Dropdown(p, 120, RARITIES, function() return state.quality end, function(set)
+    state.quality = set
     state.page = 1
     UI:Refresh()
   end)
@@ -462,6 +495,37 @@ local function BuildBrowse(parent)
   p.sell:SetPoint("LEFT", p.rarity, "RIGHT", 16, 0)
   p.buy = Button(p, "Requests", 90)
   p.buy:SetPoint("LEFT", p.sell, "RIGHT", 4, 0)
+  -- Skill to craft, shown on Requests only.
+  p.skillLabel = Label(p, "Skill", "GameFontNormalSmall")
+  p.skillLabel:SetPoint("LEFT", p.buy, "RIGHT", 14, 0)
+  p.minSkill = EditBox(p, 30, true)
+  p.minSkill:SetMaxLetters(3)
+  p.minSkill:SetPoint("LEFT", p.skillLabel, "RIGHT", 8, 0)
+  local sdash = Label(p, "-", "GameFontHighlightSmall")
+  sdash:SetPoint("LEFT", p.minSkill, "RIGHT", 4, 0)
+  p.maxSkill = EditBox(p, 30, true)
+  p.maxSkill:SetMaxLetters(3)
+  p.maxSkill:SetPoint("LEFT", sdash, "RIGHT", 8, 0)
+  p.skillDash = sdash
+  local function SkillChanged()
+    state.minSkill = tonumber(p.minSkill:GetText())
+    state.maxSkill = tonumber(p.maxSkill:GetText())
+    UI:Refresh()
+  end
+  p.minSkill:HookScript("OnTextChanged", SkillChanged)
+  p.maxSkill:HookScript("OnTextChanged", SkillChanged)
+  for _, w in ipairs({ lvl, p.skillLabel }) do
+    local hit = CreateFrame("Frame", nil, p)
+    hit:SetAllPoints(w)
+    hit:EnableMouse(true)
+    hit:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+      GameTooltip:SetText(w == lvl and "Level required to wear or use the item." or
+        "Profession skill needed to craft it.", 1, 1, 1, 1, true)
+      GameTooltip:Show()
+    end)
+    hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  end
   p.sell:SetScript("OnClick", function() state.side = "S"; state.page = 1; UI:Refresh() end)
   p.buy:SetScript("OnClick", function() state.side = "B"; state.page = 1; UI:Refresh() end)
 
@@ -1447,6 +1511,7 @@ function UI:Refresh()
     p.sell:SetEnabled(state.side ~= "S")
     p.buy:SetEnabled(state.side ~= "B")
     p.saleView:SetShown(state.side ~= "B")
+    for _, w in ipairs({ p.skillLabel, p.minSkill, p.skillDash, p.maxSkill }) do w:SetShown(state.side == "B") end
     p.craftView:SetShown(state.side == "B")
     if state.side == "B" then
       p.craftView:Fill()

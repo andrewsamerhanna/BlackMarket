@@ -627,6 +627,10 @@ r = ids({ side = "S", quality = 3 })
 check(r[5001] and not r[5003] and not r[5000] and not r[2318], "Rare shows only the rare cloak, not the epic sword")
 r = ids({ side = "S", quality = 4 })
 check(r[5003] and not r[5001], "Epic shows only the epic sword")
+r = ids({ side = "S", quality = { [3] = true, [4] = true } })
+check(r[5001] and r[5003] and not r[5000] and not r[2318], "ticking Rare and Epic shows both, nothing else")
+r = ids({ side = "S", quality = {} })
+check(r[5000] and r[5001] and r[2318], "nothing ticked means any rarity")
 
 print("10c. Window builds and refreshes (fake widgets)")
 local ui_ok, ui_err = pcall(function()
@@ -1016,6 +1020,23 @@ for _, p in ipairs(Rec:Professions()) do
   for _, r in ipairs(p.recipes) do if r.item > 0 and not Rq.env.BlackMarketDB.binds[r.item] then unknown = unknown + 1 end end
 end
 check(unknown == 0, "bind types are learned in the background for every crafted item")
+
+local st = Rq.BM.UI.W.state
+local function crafts(q, minL, maxL, minS, maxS)
+  st.quality, st.minLevel, st.maxLevel, st.minSkill, st.maxSkill = q, minL, maxL, minS, maxS
+  local ok = { belt = Rq.BM.UI:CraftFilterMatches(belt), ench = Rq.BM.UI:CraftFilterMatches(ench) }
+  st.quality, st.minLevel, st.maxLevel, st.minSkill, st.maxSkill = nil, nil, nil, nil, nil
+  return ok
+end
+local f = crafts()
+check(f.belt and f.ench, "no filters: every recipe shows")
+f = crafts({ [2] = true, [3] = true })
+check(f.belt and not f.ench, "rarity Uncommon+Rare keeps the uncommon belt; enchants have no rarity")
+check(not crafts({ [3] = true }).belt, "rarity Rare alone hides the uncommon belt")
+check(crafts(nil, 10, 20).belt and not crafts(nil, 20, 60).belt, "level to wear: the level 13 belt is in 10-20, not 20-60")
+f = crafts(nil, nil, nil, 50, 60)
+check(f.belt and not f.ench, "skill 50-60 keeps the belt (55), not the 150 enchant")
+check(crafts(nil, nil, nil, 100).ench and not crafts(nil, nil, nil, 100).belt, "skill 100+ shows the enchant, not the belt")
 
 local craft_ok, craft_err = pcall(function()
   local UI = Rq.BM.UI

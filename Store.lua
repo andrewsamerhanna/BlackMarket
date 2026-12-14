@@ -453,6 +453,14 @@ function Store:ItemLevelQuality(itemID)
   return minLevel or 0, quality or 1
 end
 
+-- Rarity filter: one quality (exact) or a set { [2] = true, [3] = true }
+-- of the ticked ones. nil or an empty set means any.
+function Store.QualityMatches(want, quality)
+  if want == nil then return true end
+  if type(want) == "table" then return next(want) == nil or want[quality] == true end
+  return quality == want
+end
+
 -- Level range and rarity (exact: Rare shows only Rare). Items the client
 -- hasn't loaded yet are left out until they load.
 function Store:MatchesItemFilter(l, filter)
@@ -462,7 +470,7 @@ function Store:MatchesItemFilter(l, filter)
   if not level then return false end
   if filter.minLevel and level < filter.minLevel then return false end
   if filter.maxLevel and level > filter.maxLevel then return false end
-  if filter.quality and quality ~= filter.quality then return false end
+  if filter.quality and not self.QualityMatches(filter.quality, quality) then return false end
   return true
 end
 
@@ -478,7 +486,8 @@ function Store:UntradeableReason(itemID)
 end
 
 -- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade" | "craft", seller = nil,
---            category = node from BM.Categories, minLevel, maxLevel, quality }
+--            category = node from BM.Categories, minLevel, maxLevel,
+--            quality = number or set of ticked qualities }
 function Store:Query(filter)
   filter = filter or {}
   local text = filter.text and filter.text ~= "" and filter.text:lower() or nil

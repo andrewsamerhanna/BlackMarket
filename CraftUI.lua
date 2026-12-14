@@ -86,6 +86,7 @@ local function TreeEntries(counts)
   local function keep(r)
     if not BM.Recipes:Tradeable(r) then return false end -- binds on pickup: can't be handed over
     if text and not r.lname:find(text, 1, true) then return false end
+    if not UI:CraftFilterMatches(r) then return false end
     if cv.onlyRequested and not counts.spell[r.spell] then return false end
     return true
   end
@@ -614,13 +615,34 @@ local function FillDetail(d, r)
   end
 end
 
+-- Rarity, level to wear and skill to craft from the Browse bar. Items the
+-- client hasn't loaded yet are left out until they load (as in For Sale).
+-- Enchants have no rarity or wear level, so either filter hides them.
+function UI:CraftFilterMatches(r)
+  local st = UI.W.state
+  if not r then return not (st.minSkill or st.maxSkill) end
+  if st.minSkill and r.skill < st.minSkill then return false end
+  if st.maxSkill and r.skill > st.maxSkill then return false end
+  local q = st.quality
+  local itemFilter = st.minLevel or st.maxLevel or (q ~= nil and next(q) ~= nil)
+  if not itemFilter then return true end
+  if r.item == 0 then return false end
+  local level, quality = BM.Store:ItemLevelQuality(r.item)
+  if not level then return false end
+  if st.minLevel and level < st.minLevel then return false end
+  if st.maxLevel and level > st.maxLevel then return false end
+  return BM.Store.QualityMatches(q, quality)
+end
+
 function UI:FillCraftView()
   local W = UI.W
   local view = W.panels.browse.craftView
   local st = W.state
   -- Every open craft request matching the search, level and rarity filters.
-  local all = BM.Recipes:Requests(nil, { text = st.text, sort = st.sort,
-    minLevel = st.minLevel, maxLevel = st.maxLevel, quality = st.quality })
+  local all = {}
+  for _, l in ipairs(BM.Recipes:Requests(nil, { text = st.text, sort = st.sort })) do
+    if UI:CraftFilterMatches(BM.Store:Recipe(l)) then all[#all + 1] = l end
+  end
   -- Requests whose recipe matches the search count too (Store searches item and note).
   local counts = { total = #all, spell = {} }
   local recipeOf = {}
@@ -668,8 +690,7 @@ function UI:FillCraftView()
   view.list.next:SetEnabled(cv.page < pages)
   local where = cv.node and cv.node.name or "any recipe"
   view.list.empty:SetText(#list == 0 and ("No open requests for " .. where .. ".") or "")
-  W.panels.browse.count:SetText(#list .. " request" .. (#list == 1 and "" or "s") .. "  ·  "
-    .. BM.Recipes:Count() .. " recipes")
+  W.panels.browse.count:SetText(#list .. " request" .. (#list == 1 and "" or "s"))
 end
 
 ----------------------------------------------------------------------

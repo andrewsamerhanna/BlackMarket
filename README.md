@@ -29,8 +29,9 @@ The window works like the auction house.
   note. Switch between *For Sale* and *Requests* (see *Craft requests* below). Pick a category on the left
   (Weapons > One-Handed > Daggers, Armor > Leather > Chest, Trade Goods > Herb...) to
   narrow the list; a category opens to show its subcategories, with counts. Set a
-  required *Level* range, and pick a *Rarity* from its dropdown (exact: *Rare* shows
-  only Rare items). Click
+  required *Level* range (the level to wear or use the item), and tick one or more
+  rarities in the *Rarity* dropdown: ticking *Uncommon*, *Rare* and *Epic* shows
+  items of those three only; *Any rarity* clears the ticks. Click
   *Price each* or *Age* to sort. *Contact* opens a
   whisper to the seller (or requester) with the item, quantity and price filled in.
 - **Post**: drop an item on the slot or Shift-click it in your bags, then set the
@@ -61,7 +62,10 @@ The window works like the auction house.
   Leather Belt*, *Enchanting > Chest > Enchant Chest - Minor Stats*, *Alchemy >
   Potion > ...*. Each line shows how many open requests it has. The search box
   filters the recipes too, and *Only recipes with requests* shows just what people
-  want made. Pick a recipe to see its required skill, where the recipe comes from,
+  want made. *Rarity* and *Level* filter recipes by the item they make, and *Skill*
+  (shown on Requests only) by the profession skill needed to craft them, so a
+  crafter at 150 can enter 0-150. Enchants make no item, so a rarity or level filter
+  hides them. Pick a recipe to see its required skill, where the recipe comes from,
   each material with its auction house price and the total, what the mats cost
   altogether and what the item itself goes for on the AH (from your last *Scan AH*).
   To ask for it, set the quantity, the *Fee each*, whether you'll provide the mats
