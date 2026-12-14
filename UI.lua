@@ -376,6 +376,7 @@ local function BuildPost(parent)
     UI:ShowTab("mine")
   end)
 
+  panels.post = p -- SetPostItem reads panels.post, so register before first use
   SetPostItem(nil)
   UpdateTotal()
   return p
