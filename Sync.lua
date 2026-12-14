@@ -13,6 +13,7 @@
 --   A flag                 presence: 1 AFK, 0 here, 2 logging out          broadcast
 --   V n method details     delivery request to a lister (M mail, T trade)  whisper
 --   W n answer             lister's reply: R received, A accept, D decline  whisper
+--   O lister n action price price offer: O offer, R received, A/D answer   whisper
 --
 -- Flow: owners broadcast each change once. Peers compare digests every few
 -- minutes (with suppression so a busy channel isn't flooded), then pull only
@@ -287,6 +288,10 @@ end
 handlers.V = function(f, dist, sender)
   if dist ~= "WHISPER" then return end
   BM.Deliveries:OnRequest(sender, f[3], f[4], f[5])
+end
+handlers.O = function(f, dist, sender)
+  if dist ~= "WHISPER" then return end
+  BM.Negotiations:OnOffer(sender, f[3], f[4], f[5], f[6])
 end
 handlers.W = function(f, dist, sender)
   if dist ~= "WHISPER" then return end

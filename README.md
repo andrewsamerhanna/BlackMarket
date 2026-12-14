@@ -55,18 +55,10 @@ The window works like the auction house.
   when the last scan was. The game allows one full scan every 15 minutes (shared with
   other addons' full scans), and a full scan started by another addon, such as
   Auctionator's, is captured too.
-- **Deliveries** tracks the deals you start with *Contact*: the item, who you're dealing
-  with (name coloured by status), whether the listing is still for sale, pending or
-  sold, how the deal is going, and when you last whispered each other. Pick a deal to
-  see its *Delivery options*: choose *Direct trade* or *Mail delivery* (only if the
-  seller offers mail), add details such as where to meet or which character to mail,
-  and click *Send request*. The other player sees it under their listing and accepts or
-  declines; the answer shows up here. If they're offline, the request is sent again
-  once they're back. A completed trade with them is noted automatically. *Done* removes
-  a finished deal from the list.
-- **My Listings** shows what you have up, with how many of each item are in your bags
-  and bank (red when you don't have enough). The bank count is from your last bank
-  visit. Each listing has four buttons:
+- **My Listings** has two views. *As Seller* shows what you have for sale, *As Buyer*
+  your requests. Each line shows how many of the item are in your bags and bank (red
+  when you don't have enough; the bank count is from your last bank visit) and has
+  four buttons:
   - *Sold* (*Filled* for requests) takes it off the market everywhere.
   - *Pending* holds it for a buyer. Other players see it greyed out as pending, and
     it goes back on sale by itself after 24 hours. *Release* ends the hold early.
@@ -74,15 +66,33 @@ The window works like the auction house.
     relist it. The edit screen also has *Cancel listing*.
   - *Cancel* takes it down. Click it twice to confirm.
 
-  When someone whispers you about a listing (the *Contact* button sends the item link,
-  quantity and price), the listing gets an *N asked* button. Click it (or the row) to
-  show everyone who contacted you about it underneath, oldest first, with when they
-  first asked, how many messages they sent and their last message. *Whisper* opens a
-  reply. This works even if the other player doesn't have the addon, as long as their
-  whisper links the item. With several listings of one item, the price in the whisper
-  picks the listing. The list is kept until the listing is gone. A delivery request
-  shows in yellow on the contact's line ("Wants mail: mail to my alt") with *Accept* and
-  *Decline* buttons, and the *N asked* button turns yellow with a "!" until you answer.
+  When someone contacts you about a listing, it gets an *N asked* button that opens it
+  in Negotiations. It turns yellow with a "!" while someone waits for your answer.
+- **Negotiations** shows every deal in progress, with the same two views:
+  - *As Seller*: each of your sales, with everyone who contacted you about it under it,
+    plus other players' requests you contacted.
+  - *As Buyer*: each of your requests, with everyone who offered to fill it, plus other
+    players' sales you contacted.
+
+  Each player's line shows their name coloured by status, the current price offer,
+  the delivery arrangement, where the deal stands and when you last whispered each other.
+  Click a line to work on it below:
+  - *Delivery*: the player who made contact picks *Direct trade* or *Mail delivery*
+    (mail only if the seller offers it), adds details such as where to meet or which
+    character to mail, and clicks *Ask*. The lister sees the request and clicks
+    *Accept* or *Decline*.
+  - *Price*: either side can *Offer* a different price per item. The other side can
+    *Accept*, *Decline* or *Counter* with their own price. An accepted offer shows as
+    the agreed price on both sides. It doesn't change the listing's price for anyone else.
+  - *Whisper* opens a whisper; *Remove from list* hides a finished deal.
+
+  Requests and offers to a player who's offline are sent again once they're back
+  online. A completed trade with the other player is noted automatically.
+
+  Contacts are picked up from whispers: anyone who whispers you a link to an item you
+  have listed (which is what the *Contact* button sends) shows up under that listing,
+  even if they don't have the addon. With several listings of one item, the price in
+  the whisper picks the listing. Contacts are kept until the listing is gone.
 
 ### Protecting your listings
 

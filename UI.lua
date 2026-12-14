@@ -18,7 +18,8 @@ local panels = {}
 local tabs = {}
 local state = { tab = "browse", side = "S", sort = "updated", text = "", page = 1, minePage = 1,
   cat = nil, catOffset = 0, minLevel = nil, maxLevel = nil, quality = nil,
-  expanded = {} } -- [own listing n] = true while its contacts are shown in My Listings
+  mineRole = "seller", negRole = "seller", -- My Listings / Negotiations: As Seller or As Buyer
+  negSel = nil } -- selected negotiation id in Negotiations
 
 ----------------------------------------------------------------------
 -- Small widget helpers
@@ -915,83 +916,64 @@ local function HookBagClicks()
 end
 
 ----------------------------------------------------------------------
+-- Seller / Buyer switch shared by My Listings and Negotiations.
+-- As Seller: your sales, and other players' requests you answered.
+-- As Buyer: your requests, and other players' sales you contacted.
+----------------------------------------------------------------------
+local function RoleSwitch(parent, key)
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetSize(250, 22)
+  f.seller = Button(f, "As Seller", 122, 22)
+  f.seller:SetPoint("LEFT", 0, 0)
+  f.buyer = Button(f, "As Buyer", 122, 22)
+  f.buyer:SetPoint("LEFT", f.seller, "RIGHT", 4, 0)
+  f.seller:SetScript("OnClick", function() state[key] = "seller" UI:Refresh() end)
+  f.buyer:SetScript("OnClick", function() state[key] = "buyer" UI:Refresh() end)
+  -- Disabled button = the view you're on. Counts flag deals waiting for you.
+  function f:Set(role, sellerWaiting, buyerWaiting)
+    local function label(text, n) return n and n > 0 and (text .. " |cffffd000(" .. n .. "!)|r") or text end
+    self.seller:SetText(label("As Seller", sellerWaiting))
+    self.buyer:SetText(label("As Buyer", buyerWaiting))
+    self.seller:SetEnabled(role ~= "seller")
+    self.buyer:SetEnabled(role ~= "buyer")
+  end
+  return f
+end
+
+----------------------------------------------------------------------
 -- My listings
 ----------------------------------------------------------------------
-local ITEM_CELL_W = COLUMNS[1].width - ROW_H - 6
-
--- A listing row in My Listings, with its "N asked" toggle.
 local function FillMineListing(row, l)
-  row.contact, row.contactListing = nil, nil
-  row.cells.item:SetWidth(ITEM_CELL_W)
   FillRow(row, l, true)
-  for j = 1, 4 do row.buttons[j]:Show() end
   row.buttons[1]:SetText(l.side == "B" and "Filled" or "Sold")
   row.buttons[2]:SetText(BM.Store:IsPending(l) and "Release" or "Pending")
   row.buttons[4]:SetText(row.confirmKey == l.key and "Sure?" or "Cancel")
   local n = BM.Inquiries:Count(l)
   if n > 0 then
-    local waiting = false
-    for _, c in ipairs(BM.Inquiries:List(l)) do
-      if c.delivery and c.delivery.method and not c.delivery.answer then waiting = true end
+    local waiting = 0
+    for _, g in ipairs(BM.Negotiations:Groups(BM.Negotiations:Role(l, true))) do
+      if g.l == l then
+        for _, x in ipairs(g.items) do if BM.Negotiations:NeedsAnswer(x) then waiting = waiting + 1 end end
+      end
     end
-    -- Yellow with "!" while a delivery request waits for your answer.
-    local text = state.expanded[l.n] and "Hide" or (n .. " asked")
-    row.expand:SetText(waiting and ("|cffffd000" .. text .. "!|r") or text)
+    -- Yellow with "!" while someone waits for your answer.
+    local text = n .. " asked"
+    row.expand:SetText(waiting > 0 and ("|cffffd000" .. text .. "!|r") or text)
     row.expand:Show()
   else
     row.expand:Hide()
   end
 end
 
--- One player who contacted you, indented under the listing.
-local function FillMineContact(row, l, c, i)
-  row.listing, row.contact, row.contactListing = nil, c, l
-  row:SetAlpha(1)
-  row.icon:SetTexture(nil)
-  for _, fs in pairs(row.cells) do fs:SetText("") end
-  row.cells.item:SetWidth(600)
-  local when = "first contacted " .. U.Age(c.first) .. " ago"
-  if (c.times or 1) > 1 then when = when .. ", " .. c.times .. " messages, last " .. U.Age(c.last) .. " ago" end
-  local msg = (c.msg or ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-  msg = "|cffbbbbbb" .. msg .. "|r"
-  local d = c.delivery
-  if d and d.method then
-    local answer = d.answer == "A" and " |cff40ff40(accepted)|r" or (d.answer == "D" and " |cffff4040(declined)|r" or "")
-    msg = "|cffffd000Wants " .. BM.Deliveries.METHOD[d.method] .. ((d.details or "") ~= "" and (": " .. d.details) or "") .. "|r" .. answer
-  end
-  local name = BM.Presence:Status(c.name) and BM.Presence:Colorize(c.name) or ("|cffffffff" .. c.name .. "|r")
-  row.cells.item:SetText(string.format("    %d.  %s   |cff999999%s|r   %s", i, name, when, msg))
-  row.buttons[1]:SetText("Whisper")
-  row.buttons[1]:Show()
-  for j = 2, 4 do row.buttons[j]:Hide() end
-  -- A delivery request waiting for an answer: Accept / Decline.
-  if d and d.method and not d.answer then
-    row.buttons[2]:SetText("Accept")
-    row.buttons[4]:SetText("Decline")
-    row.buttons[2]:Show()
-    row.buttons[4]:Show()
-  end
-  row.expand:Hide()
-  row:Show()
-end
-
--- Listings, each followed by its contacts when expanded.
-local function MineEntries()
-  local out = {}
-  for _, l in ipairs(BM.Store:ListingsFor(BM:Me())) do
-    out[#out + 1] = { l = l }
-    if state.expanded[l.n] then
-      for i, c in ipairs(BM.Inquiries:List(l)) do out[#out + 1] = { l = l, c = c, i = i } end
-    end
-  end
-  return out
-end
-
 local function BuildMine(parent)
   local p = CreateFrame("Frame", nil, parent)
   p:SetAllPoints()
   p.title = Label(p, "Listings stay up while you log in at least every 14 days. When listed items leave your bags and bank, the quantity drops to what you have left.", "GameFontHighlightSmall")
-  p.title:SetPoint("TOPLEFT", 14, -10)
+  p.title:SetPoint("TOPLEFT", 14, -8)
+  p.title:SetWidth(640)
+  p.title:SetJustifyH("LEFT")
+  p.role = RoleSwitch(p, "mineRole")
+  p.role:SetPoint("TOPRIGHT", -14, -6)
 
   local list = CreateFrame("Frame", nil, p)
   list:SetPoint("TOPLEFT", 14, -36)
@@ -1004,12 +986,6 @@ local function BuildMine(parent)
   for i = 1, ROWS do
     local row = CreateRow(body, i, { "Sold", "Pending", "Edit", "Cancel" }, WIDTH - 40, { 50, 64, 44, 58 })
     row.buttons[1]:SetScript("OnClick", function()
-      if row.contact then
-        local l = row.contactListing
-        OpenWhisper(row.contact.name, string.format("Hi! About the %s x%d on the Black Market: ",
-          ItemLink(l.itemID) or BM.Store:ItemLabel(l), l.count))
-        return
-      end
       local l = row.listing
       if not l then return end
       if l.side == "B" then
@@ -1022,10 +998,6 @@ local function BuildMine(parent)
       UI:Refresh()
     end)
     row.buttons[2]:SetScript("OnClick", function()
-      if row.contact then
-        BM.Deliveries:Answer(row.contactListing, row.contact.name, "A")
-        return UI:Refresh()
-      end
       local l = row.listing
       if not l then return end
       local on = not BM.Store:IsPending(l)
@@ -1038,10 +1010,6 @@ local function BuildMine(parent)
       if row.listing then UI:BeginEdit(row.listing) end
     end)
     row.buttons[4]:SetScript("OnClick", function(self)
-      if row.contact then
-        BM.Deliveries:Answer(row.contactListing, row.contact.name, "D")
-        return UI:Refresh()
-      end
       local l = row.listing
       if l and ArmConfirm(self, row, l.key, "Cancel") then UI:CancelListing(l) end
     end)
@@ -1056,49 +1024,27 @@ local function BuildMine(parent)
           Pending = "Hold it for a buyer for up to 24 hours. Other players see it as pending.",
           Release = "Put it back on sale now.",
           Edit = "Change the quantity, price or note and relist it.",
-          Whisper = "Whisper this player.",
-          Accept = "Accept their delivery request. They see it in their Deliveries tab.",
-          Decline = "Decline their delivery request. They see it in their Deliveries tab.",
         }
         GameTooltip:SetText(tips[self:GetText()] or "", 1, 1, 1, 1, true)
         GameTooltip:Show()
       end)
       b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
-    -- "3 asked": shows or hides who contacted you about this listing.
-    row.expand = Button(row, "", 56, ROW_H - 4, true)
+    -- "3 asked": opens this listing in Negotiations.
+    row.expand = Button(row, "", 60, ROW_H - 4, true)
     row.expand:SetPoint("RIGHT", row.buttons[1], "LEFT", -8, 0)
-    local function Toggle()
+    local function Open()
       local l = row.listing
-      if not l or BM.Inquiries:Count(l) == 0 then return end
-      state.expanded[l.n] = not state.expanded[l.n] or nil
-      UI:Refresh()
+      if l and BM.Inquiries:Count(l) > 0 then UI:ShowNegotiation(l) end
     end
-    row.expand:SetScript("OnClick", Toggle)
-    row:SetScript("OnClick", Toggle)
+    row.expand:SetScript("OnClick", Open)
+    row:SetScript("OnClick", Open)
     row.expand:SetScript("OnEnter", function(self)
       GameTooltip:SetOwner(self, "ANCHOR_TOP")
-      GameTooltip:SetText("Players who contacted you about this listing, oldest first. Click to show or hide them.", 1, 1, 1, 1, true)
+      GameTooltip:SetText("Players who contacted you about this listing. Click to see them in Negotiations.", 1, 1, 1, 1, true)
       GameTooltip:Show()
     end)
     row.expand:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    -- Contact rows have no listing, so the item tooltip doesn't show; show the message instead.
-    row:HookScript("OnEnter", function(self)
-      local c = self.contact
-      if not c then return end
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText(c.name, BM.Presence:Color(c.name))
-      GameTooltip:AddLine(BM.Presence:Describe(c.name), BM.Presence:Color(c.name))
-      GameTooltip:AddLine("First contacted you " .. date("%H:%M %b %d", c.first), 0.8, 0.8, 0.8)
-      if (c.times or 1) > 1 then
-        GameTooltip:AddLine(c.times .. " messages, the last " .. date("%H:%M %b %d", c.last), 0.8, 0.8, 0.8)
-      end
-      if c.msg ~= "" then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(c.msg, 1, 1, 1, true)
-      end
-      GameTooltip:Show()
-    end)
     p.rows[i] = row
   end
   list:EnableMouseWheel(true)
@@ -1108,6 +1054,8 @@ local function BuildMine(parent)
   end)
   p.pager = Pager(p, function(d) state.minePage = state.minePage + d; UI:Refresh() end)
   p.pager:SetPoint("BOTTOMLEFT", 14, 8)
+  p.empty = Label(p, "", "GameFontDisable")
+  p.empty:SetPoint("TOPLEFT", 20, -64)
   return p
 end
 
@@ -1118,36 +1066,52 @@ function UI:CancelListing(l)
 end
 
 ----------------------------------------------------------------------
--- Deliveries: deals you started with Contact, and how they're going.
+-- Negotiations: every deal in progress, grouped by listing, from the
+-- seller's or the buyer's side. Pick a player's line to see the details:
+-- delivery (mail or direct trade, where to meet), price offers both ways,
+-- whisper and dismiss.
 ----------------------------------------------------------------------
-local DEL_ROWS, DEL_ROW_H = 8, 24
-local DEL_COLS = {
-  { "item", "Item", 210 }, { "count", "Qty", 40 }, { "price", "Price each", 105 }, { "with", "With", 150 },
-  { "listing", "Listing", 120 }, { "progress", "Progress", 200 }, { "last", "Last message", 90 },
+local NEG_ROWS, NEG_ROW_H = 8, 24
+local NEG_COLS = {
+  { "name", "Item / Player", 230 }, { "count", "Qty", 40 }, { "listed", "Listed price", 105 },
+  { "deal", "Offer", 165 }, { "delivery", "Delivery", 170 }, { "status", "Status", 125 }, { "last", "Last message", 85 },
 }
 
-local function BuildDeliveries(parent)
+-- Flat list for the rows: a line per listing, then a line per player.
+local function NegEntries(role)
+  local out = {}
+  for _, g in ipairs(BM.Negotiations:Groups(role)) do
+    out[#out + 1] = { g = g }
+    for _, x in ipairs(g.items) do out[#out + 1] = { g = g, x = x } end
+  end
+  return out
+end
+
+local function BuildNegotiations(parent)
   local p = CreateFrame("Frame", nil, parent)
   p:SetAllPoints()
   p.offset = 0
+  p.role = RoleSwitch(p, "negRole")
+  p.role:SetPoint("TOPLEFT", 14, -6)
+  p.help = Label(p, "", "GameFontHighlightSmall")
+  p.help:SetPoint("LEFT", p.role, "RIGHT", 16, 0)
   local x = 14
-  for _, col in ipairs(DEL_COLS) do
+  for _, col in ipairs(NEG_COLS) do
     local h = Label(p, col[2], "GameFontNormalSmall")
-    h:SetPoint("TOPLEFT", x, -10)
+    h:SetPoint("TOPLEFT", x, -36)
     x = x + col[3]
   end
   p.rows = {}
-  for i = 1, DEL_ROWS do
+  for i = 1, NEG_ROWS do
     local row = CreateFrame("Button", nil, p)
-    row:SetSize(WIDTH - 40, DEL_ROW_H)
-    row:SetPoint("TOPLEFT", 14, -26 - (i - 1) * DEL_ROW_H)
+    row:SetSize(WIDTH - 40, NEG_ROW_H)
+    row:SetPoint("TOPLEFT", 14, -50 - (i - 1) * NEG_ROW_H)
     row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    row.sel = row:CreateTexture(nil, "BACKGROUND")
-    row.sel:SetAllPoints()
-    row.sel:SetColorTexture(1, 0.82, 0, 0.15)
+    row.bg = row:CreateTexture(nil, "BACKGROUND")
+    row.bg:SetAllPoints()
     row.cells = {}
     local cx = 0
-    for _, col in ipairs(DEL_COLS) do
+    for _, col in ipairs(NEG_COLS) do
       local fs = Label(row, "", "GameFontHighlightSmall")
       fs:SetPoint("LEFT", cx, 0)
       fs:SetWidth(col[3] - 6)
@@ -1157,15 +1121,33 @@ local function BuildDeliveries(parent)
       cx = cx + col[3]
     end
     row:SetScript("OnClick", function(self)
-      state.delivery = self.d and self.d.key
+      local e = self.e
+      if not e then return end
+      if e.x then
+        state.negSel = e.x.id
+      elseif e.g.items[1] then
+        state.negSel = e.g.items[1].id
+      end
       UI:Refresh()
     end)
     row:SetScript("OnEnter", function(self)
-      if not self.d then return end
+      local e = self.e
+      if not e then return end
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetItemByID(self.d.itemID)
-      GameTooltip:AddLine(" ")
-      GameTooltip:AddLine(self.d.seller .. "  ·  " .. BM.Presence:Describe(self.d.seller), BM.Presence:Color(self.d.seller))
+      if e.x then
+        local x = e.x
+        GameTooltip:SetText(x.other, BM.Presence:Color(x.other))
+        GameTooltip:AddLine(BM.Presence:Describe(x.other), BM.Presence:Color(x.other))
+        local msg = x.mine and x.rec.msg or ""
+        if msg ~= "" then
+          GameTooltip:AddLine(" ")
+          GameTooltip:AddLine(msg, 1, 1, 1, true)
+        end
+      else
+        GameTooltip:SetItemByID(e.g.l.itemID)
+        local opt = BM.Store:OptionText(e.g.l)
+        if opt then GameTooltip:AddLine(opt, 0.6, 0.8, 1) end
+      end
       GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1176,121 +1158,234 @@ local function BuildDeliveries(parent)
     p.offset = math.max(0, p.offset - delta)
     UI:Refresh()
   end)
-  p.empty = Label(p, "Deals you start with Contact in Browse show up here.", "GameFontDisable")
-  p.empty:SetPoint("TOPLEFT", 20, -40)
+  p.empty = Label(p, "", "GameFontDisable")
+  p.empty:SetPoint("TOPLEFT", 20, -60)
 
-  -- Delivery options for the selected deal.
+  ---------------- details of the selected player ----------------
   local box = CreateFrame("Frame", nil, p)
-  box:SetPoint("TOPLEFT", 14, -26 - DEL_ROWS * DEL_ROW_H - 10)
-  box:SetPoint("BOTTOMRIGHT", -14, 6)
+  box:SetPoint("TOPLEFT", 14, -50 - NEG_ROWS * NEG_ROW_H - 8)
+  box:SetPoint("BOTTOMRIGHT", -14, 4)
   local bg = box:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
   bg:SetColorTexture(0, 0, 0, 0.25)
   p.box = box
   box.title = Label(box, "", "GameFontNormal")
-  box.title:SetPoint("TOPLEFT", 10, -8)
-  box.status = Label(box, "", "GameFontHighlightSmall")
-  box.status:SetPoint("TOPRIGHT", -10, -10)
+  box.title:SetPoint("TOPLEFT", 10, -7)
+  box.title:SetWidth(880)
+  box.title:SetJustifyH("LEFT")
+  box.title:SetWordWrap(false)
 
+  -- Delivery line. The player who contacted asks; the lister accepts or declines.
   local how = Label(box, "Delivery", "GameFontHighlight")
-  how:SetPoint("TOPLEFT", 10, -36)
+  how:SetPoint("TOPLEFT", 10, -32)
   box.trade = CreateFrame("CheckButton", nil, box, "UIRadioButtonTemplate")
-  box.trade:SetPoint("TOPLEFT", 110, -34)
-  local tt = Label(box, "Direct trade", "GameFontHighlight") tt:SetPoint("LEFT", box.trade, "RIGHT", 4, 0)
+  box.trade:SetPoint("TOPLEFT", 100, -30)
+  box.tradeText = Label(box, "Direct trade", "GameFontHighlight") box.tradeText:SetPoint("LEFT", box.trade, "RIGHT", 4, 0)
   box.mail = CreateFrame("CheckButton", nil, box, "UIRadioButtonTemplate")
-  box.mail:SetPoint("LEFT", tt, "RIGHT", 24, 0)
+  box.mail:SetPoint("LEFT", box.tradeText, "RIGHT", 20, 0)
   box.mailText = Label(box, "Mail delivery", "GameFontHighlight") box.mailText:SetPoint("LEFT", box.mail, "RIGHT", 4, 0)
   box.trade:SetScript("OnClick", function() box.trade:SetChecked(true) box.mail:SetChecked(false) end)
   box.mail:SetScript("OnClick", function() box.mail:SetChecked(true) box.trade:SetChecked(false) end)
-
-  local det = Label(box, "Details", "GameFontHighlight")
-  det:SetPoint("TOPLEFT", 10, -66)
-  box.details = EditBox(box, 520)
-  box.details:SetPoint("TOPLEFT", 112, -62)
+  box.details = EditBox(box, 330)
+  box.details:SetPoint("TOPLEFT", 470, -28)
   box.details:SetMaxLetters(BM.Deliveries.DETAILS_MAX)
-  local hint = Label(box, "Where to meet for a trade, or which character to mail to.", "GameFontDisableSmall")
-  hint:SetPoint("TOPLEFT", box.details, "BOTTOMLEFT", -4, -2)
+  box.detailsHint = Label(box, "where to meet / who to mail", "GameFontDisableSmall")
+  box.detailsHint:SetPoint("BOTTOMLEFT", box.details, "TOPLEFT", -2, 0)
+  box.send = Button(box, "Ask", 70, 22)
+  box.send:SetPoint("LEFT", box.details, "RIGHT", 6, 0)
+  box.deliveryText = Label(box, "", "GameFontHighlight")
+  box.deliveryText:SetPoint("TOPLEFT", 100, -32)
+  box.deliveryText:SetWidth(560)
+  box.deliveryText:SetJustifyH("LEFT")
+  box.deliveryText:SetWordWrap(false)
+  box.dAccept = Button(box, "Accept", 70, 22)
+  box.dAccept:SetPoint("TOPLEFT", 670, -28)
+  box.dDecline = Button(box, "Decline", 70, 22)
+  box.dDecline:SetPoint("LEFT", box.dAccept, "RIGHT", 4, 0)
 
-  box.send = Button(box, "Send request", 120, 24)
-  box.send:SetPoint("BOTTOMLEFT", 110, 8)
+  -- Price line: either side can offer a price per item; the other accepts or declines (or counters).
+  local pr = Label(box, "Price", "GameFontHighlight")
+  pr:SetPoint("TOPLEFT", 10, -62)
+  box.priceText = Label(box, "", "GameFontHighlight")
+  box.priceText:SetPoint("TOPLEFT", 100, -62)
+  box.priceText:SetWidth(300)
+  box.priceText:SetJustifyH("LEFT")
+  box.gold = EditBox(box, 60, true)
+  box.gold:SetPoint("TOPLEFT", 412, -58)
+  local gl = Label(box, "g", "GameFontHighlight") gl:SetPoint("LEFT", box.gold, "RIGHT", 3, 0)
+  box.silver = EditBox(box, 30, true)
+  box.silver:SetPoint("LEFT", gl, "RIGHT", 10, 0)
+  box.silver:SetMaxLetters(2)
+  local sl = Label(box, "s", "GameFontHighlight") sl:SetPoint("LEFT", box.silver, "RIGHT", 3, 0)
+  box.copper = EditBox(box, 30, true)
+  box.copper:SetPoint("LEFT", sl, "RIGHT", 10, 0)
+  box.copper:SetMaxLetters(2)
+  local cl = Label(box, "c each", "GameFontHighlight") cl:SetPoint("LEFT", box.copper, "RIGHT", 3, 0)
+  box.offer = Button(box, "Offer", 70, 22)
+  box.offer:SetPoint("LEFT", cl, "RIGHT", 10, 0)
+  box.oAccept = Button(box, "Accept", 70, 22)
+  box.oAccept:SetPoint("LEFT", box.offer, "RIGHT", 16, 0)
+  box.oDecline = Button(box, "Decline", 70, 22)
+  box.oDecline:SetPoint("LEFT", box.oAccept, "RIGHT", 4, 0)
+
+  box.whisper = Button(box, "Whisper", 90, 22)
+  box.whisper:SetPoint("BOTTOMLEFT", 100, 8)
+  box.dismiss = Button(box, "Remove from list", 130, 22)
+  box.dismiss:SetPoint("LEFT", box.whisper, "RIGHT", 6, 0)
+  box.status = Label(box, "", "GameFontHighlightSmall")
+  box.status:SetPoint("LEFT", box.dismiss, "RIGHT", 16, 0)
+
+  local function Selected()
+    return state.negSel and BM.Negotiations:Find(state.negSelLister or "", state.negSelN or 0, state.negSelOther or "")
+  end
   box.send:SetScript("OnClick", function()
-    local d = state.delivery and BM.Deliveries:Get(state.delivery)
-    if not d then return end
+    local x = Selected()
+    if not x or x.mine then return end
     local method = box.mail:GetChecked() and "M" or "T"
-    BM.Deliveries:Request(d.key, method, box.details:GetText())
+    BM.Deliveries:Request(x.rec.key, method, box.details:GetText())
     box.details:ClearFocus()
-    local st = BM.Presence:Status(d.seller)
-    BM:Print("Asked " .. d.seller .. " for " .. BM.Deliveries.METHOD[method] .. "." ..
+    local st = BM.Presence:Status(x.other)
+    BM:Print("Asked " .. x.other .. " for " .. BM.Deliveries.METHOD[method] .. "." ..
       ((st == "online" or st == "afk") and "" or " They look offline; it's sent again when they're back online."))
     UI:Refresh()
   end)
-  box.whisper = Button(box, "Whisper", 90, 24)
-  box.whisper:SetPoint("LEFT", box.send, "RIGHT", 6, 0)
+  box.dAccept:SetScript("OnClick", function() local x = Selected() if x then BM.Negotiations:AnswerDelivery(x, "A") UI:Refresh() end end)
+  box.dDecline:SetScript("OnClick", function() local x = Selected() if x then BM.Negotiations:AnswerDelivery(x, "D") UI:Refresh() end end)
+  box.offer:SetScript("OnClick", function()
+    local x = Selected()
+    if not x then return end
+    local price = MoneyFromBoxes(box.gold, box.silver, box.copper)
+    if price < 1 then return BM:Print("Enter a price per item first.") end
+    BM.Negotiations:MakeOffer(x, price)
+    for _, e in ipairs({ box.gold, box.silver, box.copper }) do e:ClearFocus() end
+    BM:Print("Offered " .. x.other .. " " .. U.Money(price) .. " each.")
+    UI:Refresh()
+  end)
+  box.oAccept:SetScript("OnClick", function() local x = Selected() if x then BM.Negotiations:AnswerOffer(x, "A") UI:Refresh() end end)
+  box.oDecline:SetScript("OnClick", function() local x = Selected() if x then BM.Negotiations:AnswerOffer(x, "D") UI:Refresh() end end)
   box.whisper:SetScript("OnClick", function()
-    local d = state.delivery and BM.Deliveries:Get(state.delivery)
-    if d then OpenWhisper(d.seller, string.format("Hi! About the %s x%d on the Black Market: ", ItemLink(d.itemID) or BM.Store:ItemLabel(d), d.count)) end
+    local x = Selected()
+    if x then OpenWhisper(x.other, string.format("Hi! About the %s x%d on the Black Market: ", ItemLink(x.l.itemID) or BM.Store:ItemLabel(x.l), x.l.count)) end
   end)
-  box.close = Button(box, "Done", 90, 24)
-  box.close:SetPoint("LEFT", box.whisper, "RIGHT", 6, 0)
-  box.close:SetScript("OnClick", function()
-    if state.delivery then BM.Deliveries:Close(state.delivery) state.delivery = nil UI:Refresh() end
+  box.dismiss:SetScript("OnClick", function(self)
+    local x = Selected()
+    if not x or not ArmConfirm(self, box, x.id, "Remove from list") then return end
+    BM.Negotiations:Dismiss(x)
+    state.negSel = nil
+    UI:Refresh()
   end)
-  box.close:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Remove this deal from the list once it's finished.", 1, 1, 1, 1, true)
-    GameTooltip:Show()
-  end)
-  box.close:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   function p:Fill()
-    local list = BM.Deliveries:List()
-    self.offset = U.Clamp(self.offset, 0, math.max(0, #list - DEL_ROWS))
-    self.empty:SetShown(#list == 0)
+    local role = state.negRole
+    local N = BM.Negotiations
+    self.role:Set(role, N:WaitingCount("seller"), N:WaitingCount("buyer"))
+    self.help:SetText(role == "seller"
+      and "Your sales, and requests from other players you've answered."
+      or "Your requests, and other players' sales you've contacted.")
+    local list = NegEntries(role)
+    self.offset = U.Clamp(self.offset, 0, math.max(0, #list - NEG_ROWS))
+    self.empty:SetText(#list == 0 and (role == "seller"
+      and "Nothing yet. Post something for sale, or Contact a request in Browse."
+      or "Nothing yet. Contact a listing in Browse, or post a request.") or "")
+    -- Keep the selection on a player line in this view, else the first one.
     local selected
-    for _, d in ipairs(list) do if d.key == state.delivery then selected = d end end
-    if not selected then selected = list[1] state.delivery = selected and selected.key end
+    for _, e in ipairs(list) do
+      if e.x and e.x.id == state.negSel then selected = e.x end
+    end
+    if not selected then
+      for _, e in ipairs(list) do if e.x then selected = e.x break end end
+    end
+    state.negSel = selected and selected.id
+    state.negSelLister, state.negSelN, state.negSelOther = selected and selected.lister, selected and selected.n, selected and selected.other
     for i, row in ipairs(self.rows) do
-      local d = list[self.offset + i]
-      row.d = d
-      if d then
-        row.cells.item:SetText(BM.Store:ItemLabel(d))
-        row.cells.count:SetText(d.count)
-        row.cells.price:SetText(U.Money(d.price))
-        row.cells.with:SetText(BM.Presence:Colorize(d.seller) .. (d.side == "B" and " |cff999999(request)|r" or ""))
-        row.cells.listing:SetText(BM.Deliveries:ListingStatus(d))
-        row.cells.progress:SetText(BM.Deliveries:Progress(d))
-        row.cells.last:SetText(d.lastMsg and (U.Age(d.lastMsg) .. " ago") or "-")
-        row.sel:SetShown(d == selected)
+      local e = list[self.offset + i]
+      row.e = e
+      if not e then
+        row:Hide()
+      elseif e.x then
+        local x = e.x
+        row.bg:SetColorTexture(1, 0.82, 0, x == selected and 0.18 or 0)
+        row.cells.name:SetText("      " .. BM.Presence:Colorize(x.other, x.other))
+        row.cells.count:SetText("")
+        row.cells.listed:SetText("")
+        row.cells.deal:SetText(N:PriceText(x))
+        row.cells.delivery:SetText(N:DeliveryText(x))
+        row.cells.status:SetText(N:Progress(x))
+        local last = N:LastMessage(x)
+        row.cells.last:SetText(last and last > 0 and (U.Age(last) .. " ago") or "-")
         row:Show()
       else
-        row:Hide()
+        local g = e.g
+        row.bg:SetColorTexture(1, 1, 1, 0.06)
+        local who = g.mine and "" or ("  |cff999999" .. (g.l.side == "B" and "requested by " or "from ") .. "|r" .. BM.Presence:Colorize(g.l.seller))
+        row.cells.name:SetText(BM.Store:ItemLabel(g.l) .. who)
+        row.cells.count:SetText(g.l.count)
+        row.cells.listed:SetText(U.Money(g.l.price))
+        row.cells.deal:SetText(#g.items == 0 and "|cff999999Nobody has asked yet|r" or "")
+        row.cells.delivery:SetText("|cff99ccff" .. (BM.Store:OptionText(g.l) or "") .. "|r")
+        row.cells.status:SetText(N:ListingStatus(g.l))
+        row.cells.last:SetText("")
+        row:Show()
       end
     end
-    local box = self.box
+
     box:SetShown(selected ~= nil)
     if not selected then return end
-    if box.shownKey ~= selected.key then
-      -- New selection: load its saved choice, or the seller's preference.
-      box.shownKey = selected.key
-      local l = BM.Deliveries:Listing(selected) or selected
-      local mailOK = BM.Store:AllowsMail(l)
-      local mail = selected.method == "M" and mailOK
-      box.mail:SetChecked(mail)
-      box.trade:SetChecked(not mail)
-      box.details:SetText(selected.details or "")
+    local x = selected
+    local l = x.l
+    box.title:SetText(string.format("%s x%d at %s each  ·  %s %s", BM.Store:ItemLabel(l), l.count, U.Money(l.price),
+      role == "seller" and "buyer" or "seller", BM.Presence:Colorize(x.other)))
+    if box.shownId ~= x.id then
+      box.shownId = x.id
+      local o = x.rec.offer
+      SetMoneyBoxes(box.gold, box.silver, box.copper, o and o.price or nil)
+      if not x.mine then
+        local mail = x.rec.method == "M" and BM.Store:AllowsMail(l)
+        box.mail:SetChecked(mail)
+        box.trade:SetChecked(not mail)
+        box.details:SetText(x.rec.details or "")
+      end
     end
-    local l = BM.Deliveries:Listing(selected) or selected
-    local mailOK = BM.Store:AllowsMail(l)
-    box.mail:SetEnabled(mailOK)
-    box.mailText:SetText(mailOK and "Mail delivery" or "|cff999999Mail delivery (seller trades directly only)|r")
-    if not mailOK and box.mail:GetChecked() then box.mail:SetChecked(false) box.trade:SetChecked(true) end
-    local opt = BM.Store:OptionText(l)
-    box.title:SetText("Delivery options: " .. BM.Store:ItemLabel(selected) .. " x" .. selected.count .. " with " ..
-      BM.Presence:Colorize(selected.seller) .. (opt and ("  |cff99ccff(" .. opt .. ")|r") or ""))
-    box.status:SetText(BM.Deliveries:Progress(selected))
-    box.send:SetText(selected.method and "Update request" or "Send request")
+    -- Delivery: the player who contacted chooses and asks; the lister answers.
+    local method, details, answer = N:Delivery(x)
+    local asker = not x.mine
+    for _, w in ipairs({ box.trade, box.tradeText, box.mail, box.mailText, box.details, box.detailsHint, box.send }) do w:SetShown(asker) end
+    box.deliveryText:SetShown(not asker)
+    if asker then
+      local mailOK = BM.Store:AllowsMail(l)
+      box.mail:SetEnabled(mailOK)
+      box.mailText:SetText(mailOK and "Mail delivery" or "|cff999999Mail (they trade directly only)|r")
+      if not mailOK and box.mail:GetChecked() then box.mail:SetChecked(false) box.trade:SetChecked(true) end
+      box.send:SetText(method and "Ask again" or "Ask")
+    elseif method then
+      box.deliveryText:SetText(N:DeliveryText(x) .. ((details or "") ~= "" and ("|cffffffff: " .. details .. "|r") or ""))
+    else
+      box.deliveryText:SetText("|cff999999They haven't asked for a delivery method yet.|r")
+    end
+    local pendingDelivery = x.mine and method and not answer
+    box.dAccept:SetShown(pendingDelivery and true or false)
+    box.dDecline:SetShown(pendingDelivery and true or false)
+    -- Price
+    local o = x.rec.offer
+    box.priceText:SetText(o and N:PriceText(x) or "|cff999999No offer yet. Offer a different price per item:|r")
+    local theirs = o and o.by == "them" and o.status == "open"
+    box.oAccept:SetShown(theirs and true or false)
+    box.oDecline:SetShown(theirs and true or false)
+    box.offer:SetText(theirs and "Counter" or "Offer")
+    box.status:SetText(N:Progress(x) .. "  ·  " .. N:ListingStatus(l))
   end
   return p
+end
+
+-- Open Negotiations at one of our listings (from My Listings' "N asked").
+function UI:ShowNegotiation(l)
+  state.negRole = BM.Negotiations:Role(l, true)
+  local first = BM.Inquiries:List(l)[1]
+  for _, e in ipairs(BM.Inquiries:List(l)) do if not e.hidden then first = e break end end
+  if first then
+    state.negSel = l.seller .. "#" .. l.n .. "|" .. first.name
+  end
+  self:ShowTab("negotiations")
 end
 
 ----------------------------------------------------------------------
@@ -1332,23 +1427,25 @@ function UI:Refresh()
     p.buy:SetEnabled(state.side ~= "B")
   elseif state.tab == "post" then
     panels.post.compare:Fill(post.itemID) -- new listings may have arrived
-  elseif state.tab == "deliveries" then
-    panels.deliveries:Fill()
+  elseif state.tab == "negotiations" then
+    panels.negotiations:Fill()
   elseif state.tab == "mine" then
     local p = panels.mine
-    local list = MineEntries()
+    -- As Seller: your sales. As Buyer: your requests.
+    local side = state.mineRole == "seller" and "S" or "B"
+    local list = {}
+    for _, l in ipairs(BM.Store:ListingsFor(BM:Me())) do
+      if l.side == side then list[#list + 1] = l end
+    end
+    local N = BM.Negotiations
+    p.role:Set(state.mineRole, N:WaitingCount("seller"), N:WaitingCount("buyer"))
+    p.empty:SetText(#list == 0 and (side == "S" and "You have nothing for sale. Use Post to list something."
+      or "You have no requests. Use Post and pick \"I'm requesting it\".") or "")
     local page, pages, offset = Paginate(list, state.minePage)
     state.minePage = page
     for i = 1, ROWS do
-      local e, row = list[offset + i], p.rows[i]
-      if not e then
-        row.contact, row.contactListing = nil, nil
-        FillRow(row, nil)
-      elseif e.c then
-        FillMineContact(row, e.l, e.c, e.i)
-      else
-        FillMineListing(row, e.l)
-      end
+      local l, row = list[offset + i], p.rows[i]
+      if l then FillMineListing(row, l) else FillRow(row, nil) end
     end
     p.pager:Set(page, pages)
   end
@@ -1415,9 +1512,9 @@ function UI:Build()
   panels.browse = BuildBrowse(content)
   panels.post = BuildPost(content)
   panels.mine = BuildMine(content)
-  panels.deliveries = BuildDeliveries(content)
+  panels.negotiations = BuildNegotiations(content)
 
-  local order = { { "browse", "Browse" }, { "post", "Post" }, { "mine", "My Listings" }, { "deliveries", "Deliveries" } }
+  local order = { { "browse", "Browse" }, { "post", "Post" }, { "mine", "My Listings" }, { "negotiations", "Negotiations" } }
   local prev
   for _, t in ipairs(order) do
     local b = Button(frame, t[2], 96, 24)

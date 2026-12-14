@@ -18,5 +18,6 @@ AHScan.lua
 Inquiries.lua
 Presence.lua
 Deliveries.lua
+Negotiations.lua
 UI.lua
 Minimap.lua

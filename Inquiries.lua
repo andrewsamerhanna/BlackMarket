@@ -57,7 +57,7 @@ function Inq:Add(l, name, msg)
   -- msg nil: contact through the addon (a delivery request), not a whisper.
   for _, e in ipairs(list) do
     if e.name == name then
-      e.last = now
+      e.last, e.hidden = now, nil
       if msg then e.times, e.msg = (e.times or 1) + 1, msg:sub(1, MSG_MAX) end
       return e, false
     end
@@ -73,8 +73,11 @@ function Inq:List(l)
   return (l and DB()[l.n]) or {}
 end
 
+-- Contacts not dismissed in Negotiations.
 function Inq:Count(l)
-  return #self:List(l)
+  local n = 0
+  for _, e in ipairs(self:List(l)) do if not e.hidden then n = n + 1 end end
+  return n
 end
 
 -- Forget contacts for listings that are gone.
@@ -107,6 +110,14 @@ function Inq:Init()
   self:Prune()
   BM:RegisterEvent("CHAT_MSG_WHISPER", function(_, msg, sender)
     Inq:OnWhisper(msg, sender)
+  end)
+  -- Our whispers to a contact count as their "last message" too.
+  BM:RegisterEvent("CHAT_MSG_WHISPER_INFORM", function(_, _, target)
+    local name = BM.NormalizeName(target)
+    if not name then return end
+    for _, list in pairs(DB()) do
+      for _, e in ipairs(list) do if e.name == name then e.lastOut = U.Now() end end
+    end
   end)
   BM:On("LISTING_CHANGED", function(l)
     if l.deleted and l.seller == BM:Me() then DB()[l.n] = nil end

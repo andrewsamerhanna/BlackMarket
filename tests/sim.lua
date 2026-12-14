@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "UI.lua", "Minimap.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "Negotiations.lua", "UI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -813,7 +813,7 @@ Tr.bags[2796] = 16
 Tr:fire("BAG_UPDATE_DELAYED")
 check(Tr.BM.Store:GetSeller("Tess").listings[tl15b.n].count == 5, "trading someone else with stock to spare leaves the listing alone")
 
-print("16. Mats and delivery options, delivery requests and the Deliveries tab")
+print("16. Mats and delivery options, delivery requests, offers and Negotiations")
 local Sv = Client.new("Sven")
 local By = Client.new("Bea")
 Sv:login() By:login()
@@ -855,13 +855,50 @@ Sv:login()
 advance(5 * 60)
 local e2 = Sv.BM.Inquiries:List(Sv.BM.Store:GetSeller("Sven").listings[directOnly.n])[1]
 check(d2.acked and e2 and e2.delivery and e2.delivery.details == "meet at the Stormwind bank", "resent and delivered once the seller is back")
+-- Negotiations: the same deal from both sides, and price offers.
+local NB, NS = By.BM.Negotiations, Sv.BM.Negotiations
+local function find(N, role, lister, n, other)
+  for _, g in ipairs(N:Groups(role)) do
+    for _, x in ipairs(g.items) do if x.lister == lister and x.n == n and x.other == other then return x, g end end
+  end
+end
+local xb = find(NB, "buyer", "Sven", directOnly.n, "Sven")
+local xs = find(NS, "seller", "Sven", directOnly.n, "Bea")
+check(xb and xs, "the deal shows under As Buyer for Bea and As Seller for Sven")
+local sellerGroups = 0
+for _, g in ipairs(NS:Groups("seller")) do if g.mine then sellerGroups = sellerGroups + 1 end end
+check(sellerGroups == 1, "As Seller lists each of Sven's live sales (one left), even with nobody asking")
+check(NS:DeliveryText(xs):find("Direct trade requested") and NS:NeedsAnswer(xs), "the seller sees the buyer's delivery request, waiting for an answer")
+NB:MakeOffer(xb, 25)
+advance(5)
+xs = find(NS, "seller", "Sven", directOnly.n, "Bea")
+check(xs.rec.offer and xs.rec.offer.by == "them" and xs.rec.offer.price == 25 and NS:PriceText(xs):find("They offer"), "the seller gets the buyer's offer")
+check(xb.rec.offer.acked, "the buyer sees the offer arrived")
+NS:MakeOffer(xs, 28)
+advance(5)
+xb = find(NB, "buyer", "Sven", directOnly.n, "Sven")
+check(xb.rec.offer.by == "them" and xb.rec.offer.price == 28, "the seller's counter-offer reaches the buyer")
+NB:AnswerOffer(xb, "A")
+advance(5)
+xs = find(NS, "seller", "Sven", directOnly.n, "Bea")
+check(xb.rec.offer.status == "A" and xs.rec.offer.status == "A" and NS:PriceText(xs):find("Agreed"), "the buyer accepts: both see the agreed price")
+By.BM.UI:Contact(seen(matsReq))
+advance(5)
+check(find(NB, "seller", "Sven", matsReq.n, "Sven") ~= nil, "contacting someone's request puts it under As Seller")
+NB:MakeOffer(find(NB, "seller", "Sven", matsReq.n, "Sven"), 35)
+advance(5)
+check(find(NS, "buyer", "Sven", matsReq.n, "Bea") ~= nil, "and the requester sees it under As Buyer")
 local ui16_ok, ui16_err = pcall(function()
-  By.BM.UI:Open("deliveries") By.BM.UI:Refresh()
-  Sv.BM.UI:Open("mine") Sv.BM.UI:Refresh()
+  for _, role in ipairs({ "seller", "buyer" }) do
+    By.BM.UI:Open("negotiations") By.BM.UI:Refresh()
+    Sv.BM.UI:Open("negotiations") Sv.BM.UI:Refresh()
+    Sv.BM.UI:Open("mine") Sv.BM.UI:Refresh()
+  end
+  Sv.BM.UI:ShowNegotiation(Sv.BM.Store:GetSeller("Sven").listings[directOnly.n])
 end)
-check(ui16_ok, "Deliveries tab and seller's request rows draw" .. (ui16_ok and "" or (": " .. tostring(ui16_err))))
+check(ui16_ok, "Negotiations and My Listings draw from both sides" .. (ui16_ok and "" or (": " .. tostring(ui16_err))))
 D:Close(d.key)
-check(#D:List() == 1, "Done hides a finished deal")
+check(#D:List() == 2, "Remove from list hides a finished deal")
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",

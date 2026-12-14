@@ -143,6 +143,11 @@ function Del:OnTraded(partner)
   for _, d in pairs(DB()) do
     if d.seller == partner and not d.done then d.traded = U.Now() end
   end
+  -- Our own listings' contacts too (only listings of items we just traded
+  -- would be exact; marking every open contact with this player is close enough).
+  for _, list in pairs(BM.db.inquiries or {}) do
+    for _, e in ipairs(list) do if e.name == partner then e.traded = U.Now() end end
+  end
   Changed()
 end
 

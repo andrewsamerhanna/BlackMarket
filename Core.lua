@@ -180,6 +180,7 @@ BM:RegisterEvent("PLAYER_LOGIN", function()
   BM.Inquiries:Init()
   BM.Presence:Init()
   BM.Deliveries:Init()
+  BM.Negotiations:Init()
   BM.Minimap:Init()
 end)
 
