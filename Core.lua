@@ -1,0 +1,180 @@
+-- Black Market: bootstrap, saved variables, events, callbacks, slash commands.
+local ADDON, BM = ...
+_G.BlackMarket = BM
+BM.VERSION = "0.9.0-beta"
+BM.PROTOCOL = 1     -- bump the major wire version only for breaking changes
+BM.DB_SCHEMA = 1
+
+local U = BM.Util
+
+BM.defaults = {
+  relayDays = 14,        -- keep other sellers' listings this long after we last heard of them
+  refreshDays = 3,       -- re-stamp own listings on login when older than this, so relays keep them
+  tombstoneDays = 30,    -- how long deletions are remembered so they propagate
+  maxPerSeller = 200,
+  maxTotal = 20000,
+  useChannel = true,
+  useGuild = true,
+  debug = false,
+}
+
+----------------------------------------------------------------------
+-- Output
+----------------------------------------------------------------------
+function BM:Print(...)
+  print("|cff9966ffBlack Market|r:", ...)
+end
+
+function BM:Debug(...)
+  if self.db and self.db.settings.debug then
+    print("|cff666666BM debug|r:", ...)
+  end
+end
+
+----------------------------------------------------------------------
+-- Identity. WoW Forever uses region-unique names (with surnames) rather
+-- than Name-Realm, but we still strip any realm suffix so keys stay stable.
+----------------------------------------------------------------------
+function BM.NormalizeName(name)
+  if not name or name == "" then return nil end
+  if Ambiguate then name = Ambiguate(name, "none") end
+  return (name:gsub("%-.*$", ""))
+end
+
+function BM:Me()
+  if not self.me then self.me = BM.NormalizeName(UnitName("player")) end
+  return self.me
+end
+
+----------------------------------------------------------------------
+-- Tiny callback bus. Future modules (craft requests, bot detection)
+-- subscribe here instead of patching Store/Sync.
+--   LISTING_CHANGED(listing, isNew, fromSender)
+--   STORE_PRUNED()
+--   SYNC_STATE(state)
+----------------------------------------------------------------------
+local callbacks = {}
+function BM:On(event, fn)
+  callbacks[event] = callbacks[event] or {}
+  table.insert(callbacks[event], fn)
+end
+
+function BM:Fire(event, ...)
+  local list = callbacks[event]
+  if not list then return end
+  for i = 1, #list do
+    local ok, err = pcall(list[i], ...)
+    if not ok then geterrorhandler()(err) end
+  end
+end
+
+----------------------------------------------------------------------
+-- Saved variables
+----------------------------------------------------------------------
+local function InitDB()
+  BlackMarketDB = BlackMarketDB or {}
+  local db = BlackMarketDB
+  db.schema = db.schema or BM.DB_SCHEMA
+  db.settings = db.settings or {}
+  for k, v in pairs(BM.defaults) do
+    if db.settings[k] == nil then db.settings[k] = v end
+  end
+  db.sellers = db.sellers or {}   -- [sellerName] = { seq, lastSeen, purgedBelow, listings = { [n] = listing } }
+  db.peers = db.peers or {}       -- [name] = lastHeardTime, used for whisper fallback
+  db.contacts = db.contacts or {} -- [name] = { key = listingKey, time } listings we whispered about
+  -- Future migrations go here: if db.schema < 2 then ... db.schema = 2 end
+  BM.db = db
+end
+
+----------------------------------------------------------------------
+-- Events
+----------------------------------------------------------------------
+local frame = CreateFrame("Frame")
+BM.eventFrame = frame
+local handlers = {}
+
+function BM:RegisterEvent(event, fn)
+  handlers[event] = handlers[event] or {}
+  table.insert(handlers[event], fn)
+  frame:RegisterEvent(event)
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+  local list = handlers[event]
+  if not list then return end
+  for i = 1, #list do list[i](event, ...) end
+end)
+
+BM:RegisterEvent("ADDON_LOADED", function(_, name)
+  if name ~= ADDON then return end
+  InitDB()
+  BM.Store:Init()
+end)
+
+BM:RegisterEvent("PLAYER_LOGIN", function()
+  BM.me = nil
+  if IsTrialAccount and IsTrialAccount() then
+    BM.isTrial = true
+    BM:Print("Trial accounts can't send addon messages on WoW Forever, so you can browse but not post.")
+  end
+  BM.Store:Prune()
+  BM.Store:RefreshOwnListings()
+  BM.Comm:Init()
+  BM.Sync:Init()
+end)
+
+-- Trade helper: when a trade window opens, remind both sides what was listed.
+BM:RegisterEvent("TRADE_SHOW", function()
+  local partner = BM.NormalizeName(UnitName("NPC"))
+  if not partner then return end
+  local theirs = BM.Store:ListingsFor(partner)
+  local mine = BM.Store:ListingsFor(BM:Me())
+  local contact = BM.db.contacts[partner]
+  local shown = 0
+  for _, l in ipairs(theirs) do
+    if shown < 5 and (not contact or contact.key == l.key) then
+      BM:Print(string.format("%s listed: %s x%d @ %s each", partner, BM.Store:ItemLabel(l), l.count, U.Money(l.price)))
+      shown = shown + 1
+    end
+  end
+  if #mine > 0 and contact == nil then
+    BM:Print("You have " .. #mine .. " active listing(s). Mark them sold from /bm once the trade completes.")
+  end
+end)
+
+----------------------------------------------------------------------
+-- Slash commands
+----------------------------------------------------------------------
+SLASH_BLACKMARKET1 = "/bm"
+SLASH_BLACKMARKET2 = "/blackmarket"
+SlashCmdList.BLACKMARKET = function(msg)
+  local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+  cmd = (cmd or ""):lower()
+  if cmd == "" or cmd == "show" then
+    BM.UI:Toggle()
+  elseif cmd == "status" then
+    local s = BM.Store:Stats()
+    BM:Print(string.format("%d listings from %d sellers cached (%d yours).", s.listings, s.sellers, s.mine))
+    BM:Print("Sync: " .. BM.Comm:StatusText() .. ", peers heard in the last hour: " .. BM.Comm:RecentPeerCount())
+  elseif cmd == "sync" then
+    BM.Sync:BroadcastHello(true)
+    BM.Sync:BroadcastDigest(true)
+    BM:Print("Sync requested.")
+  elseif cmd == "channel" then
+    BM.db.settings.useChannel = (rest ~= "off")
+    BM:Print("Channel sync " .. (BM.db.settings.useChannel and "on" or "off") .. ". /reload to apply.")
+  elseif cmd == "debug" then
+    BM.db.settings.debug = not BM.db.settings.debug
+    BM:Print("Debug " .. (BM.db.settings.debug and "on" or "off"))
+  elseif cmd == "wipe" then
+    BM.Store:WipeOthers()
+    BM:Print("Cleared cached listings from other players. Yours were kept.")
+  else
+    BM:Print("/bm  open the board")
+    BM:Print("/bm status  cache and sync state")
+    BM:Print("/bm sync  ask peers for updates now")
+    BM:Print("/bm channel on|off  use the hidden sync channel")
+    BM:Print("/bm wipe  forget other players' listings")
+    BM:Print("/bm debug  toggle debug output")
+  end
+end

@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Black Market
+## Notes: Player-to-player trade board. No deposits, no cuts, no listing timers.
+## Author: Andrew
+## Version: 0.9.0-beta
+## SavedVariables: BlackMarketDB
+## AddonCompartmentFunc: BlackMarket_OnAddonCompartmentClick
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+
+Util.lua
+Core.lua
+Store.lua
+Comm.lua
+Sync.lua
+UI.lua
