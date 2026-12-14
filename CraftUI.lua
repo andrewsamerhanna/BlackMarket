@@ -614,6 +614,9 @@ local function FillDetail(d, r)
     else
       f.go:Enable()
       f.hint:SetText(r.lock and "Fee each is what you pay the rogue per box. You hand over the box by trade. Leave it empty to take bids."
+        or r.item == 0 and ((f:ProvidesMats() and "Fee each is what you pay the enchanter per enchant."
+          or "Fee each is the whole price per enchant, mats included.")
+          .. " In a trade window, put your item in the Will not be traded slot and they enchant it. Leave the fee empty to take bids.")
         or f:ProvidesMats() and "Fee each is what you pay the crafter per item. Leave it empty to take bids."
         or "Fee each is the whole price per item, mats included. Leave it empty to take bids.")
     end
@@ -622,7 +625,8 @@ end
 
 -- Rarity, level to wear and skill to craft from the Browse bar. Items the
 -- client hasn't loaded yet are left out until they load (as in For Sale).
--- Enchants have no rarity or wear level, so either filter hides them.
+-- Enchants have no rarity or wear level (they go on the requester's own
+-- item), so those two filters don't apply to them; Skill still does.
 function UI:CraftFilterMatches(r)
   local st = UI.W.state
   if not r then return not (st.minSkill or st.maxSkill) end
@@ -631,7 +635,7 @@ function UI:CraftFilterMatches(r)
   local q = st.quality
   local itemFilter = st.minLevel or st.maxLevel or (q ~= nil and next(q) ~= nil)
   if not itemFilter then return true end
-  if r.item == 0 then return false end
+  if r.item == 0 then return true end
   local level, quality = BM.Store:ItemLevelQuality(r.item)
   if not level then return false end
   if st.minLevel and level < st.minLevel then return false end

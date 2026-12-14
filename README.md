@@ -65,8 +65,8 @@ The window works like the auction house.
   filters the recipes too, and *Only recipes with requests* shows just what people
   want made. *Rarity* and *Level* filter recipes by the item they make, and *Skill*
   (shown on Requests only) by the profession skill needed to craft them, so a
-  crafter at 150 can enter 0-150. Enchants make no item, so a rarity or level filter
-  hides them. Pick a recipe to see its required skill, where the recipe comes from,
+  crafter at 150 can enter 0-150. Enchants make no item, so rarity and level don't
+  apply to them and they always show; *Skill* does. Pick a recipe to see its required skill, where the recipe comes from,
   each material with its auction house price and the total, what the mats cost
   altogether and what the item itself goes for on the AH (from your last *Scan AH*).
   To ask for it, set the quantity, the *Fee each*, whether you'll provide the mats
@@ -75,7 +75,12 @@ The window works like the auction house.
   mats cost). Leave the fee empty to take bids. Only things that can change hands are
   listed: recipes whose item binds on pickup are left out, since the item binds to
   whoever crafts it. Bind on Equip items, items that don't bind (potions, trade
-  goods) and enchants stay. The addon learns each item's binding from the game in
+  goods) and enchants stay. Enchants can't be traded, but an enchanter can enchant
+  someone else's item in a trade window: the requester puts the item in the *Will not
+  be traded* slot and the enchanter casts on it. So every Enchanting enchant that goes
+  on gear is listed under its slot (Chest, Wrist, Back, Feet, Hands, One-Hand,
+  Two-Hand, Off Hand, and Forever's Neck enchants). Engineering tinkers are left out,
+  since only engineers can use them. The addon learns each item's binding from the game in
   the background the first time you open Requests (about a minute) and remembers it,
   so a few bind on pickup recipes may show until then. Below the recipe are the open
   requests for it (or for the whole profession or slot you picked).

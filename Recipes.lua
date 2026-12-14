@@ -13,8 +13,9 @@
 -- binds to the crafter and can't be handed over, so it's left out of the
 -- tree. Bind type needs the item loaded from the server, so it's learned in
 -- the background the first time the tree is built and kept in
--- BlackMarketDB.binds; until an item is known it's shown. Enchants and items
--- that don't bind (potions, trade goods) stay, as does Bind on Equip.
+-- BlackMarketDB.binds; until an item is known it's shown. Items that don't
+-- bind (potions, trade goods) stay, as does Bind on Equip, and so do enchants,
+-- which are done on the requester's item through the trade window.
 --
 -- A craft request is a listing with kind "craft", side "B", itemID = the
 -- crafted item (0 for enchants), and extra[2] = the recipe's spell id.
@@ -179,11 +180,20 @@ local function BindType(r)
   return nil
 end
 
--- Can the result go to another player? Enchants always; items unless they
--- bind on pickup. Unknown yet counts as yes.
+-- Can the result go to another player? Items unless they bind on pickup
+-- (unknown yet counts as yes). Enchants make no item: the enchanter casts
+-- them on the requester's gear in the trade window's "Will not be traded"
+-- slot, so every Enchanting enchant that goes on a gear slot is listed.
+-- Engineering tinkers are left out: they only work for engineers.
 function Rec:Tradeable(r)
-  if r.item == 0 then return true end
+  if r.item == 0 and not r.lock then return Rec:IsEnchantService(r) end
   return not BOP[BindType(r) or 0]
+end
+
+-- An enchant someone can do on another player's item through trade.
+function Rec:IsEnchantService(r)
+  if not r or r.item ~= 0 or r.lock or r.prof.name ~= "Enchanting" then return false end
+  return RANK[self:Group(r)] ~= nil
 end
 
 -- Ask the client for every crafted item it hasn't told us the bind type of,

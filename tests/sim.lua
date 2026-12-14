@@ -1039,12 +1039,30 @@ end
 local f = crafts()
 check(f.belt and f.ench, "no filters: every recipe shows")
 f = crafts({ [2] = true, [3] = true })
-check(f.belt and not f.ench, "rarity Uncommon+Rare keeps the uncommon belt; enchants have no rarity")
+check(f.belt and f.ench, "rarity Uncommon+Rare keeps the uncommon belt; enchants have no rarity and stay")
+check(crafts(nil, 20, 60).ench, "level to wear doesn't hide enchants (they go on the requester's item)")
 check(not crafts({ [3] = true }).belt, "rarity Rare alone hides the uncommon belt")
 check(crafts(nil, 10, 20).belt and not crafts(nil, 20, 60).belt, "level to wear: the level 13 belt is in 10-20, not 20-60")
 f = crafts(nil, nil, nil, 50, 60)
 check(f.belt and not f.ench, "skill 50-60 keeps the belt (55), not the 150 enchant")
 check(crafts(nil, nil, nil, 100).ench and not crafts(nil, nil, nil, 100).belt, "skill 100+ shows the enchant, not the belt")
+
+-- Enchant services: every Enchanting enchant goes on a gear slot and is listed;
+-- tinkers (engineers only) are not.
+local enchants, slotless = 0, {}
+for _, p in ipairs(Rec:Professions()) do
+  for _, r in ipairs(p.recipes) do
+    if r.item == 0 and p.name == "Enchanting" then
+      enchants = enchants + 1
+      if not Rec:Tradeable(r) then slotless[#slotless + 1] = r.name .. " (" .. Rec:Group(r) .. ")" end
+    end
+  end
+end
+check(enchants > 150 and #slotless == 0, "every enchant is listed under a gear slot: " .. enchants .. " enchants"
+  .. (#slotless > 0 and (", not listed: " .. table.concat(slotless, ", ")) or ""))
+check(Rec:Group(Rec:Get(1249059)) == "Neck" and Rec:Tradeable(Rec:Get(1249059)), "Forever's necklace enchants are listed under Neck")
+check(Rec:Group(Rec:Get(1219579)) == "Off Hand" and Rec:Tradeable(Rec:Get(1219579)), "Forever's off-hand enchants are listed under Off Hand")
+check(not Rec:Tradeable(Rec:Get(1226211)), "engineering tinkers are not listed (they only work for engineers)")
 
 local iron = Rec:Get(-4634)
 check(iron and iron.lock and iron.skill == 70 and Rec:Group(iron) == "Lockboxes"
