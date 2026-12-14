@@ -10,6 +10,7 @@
 --     rate     channel messages the server accepts per window, all senders
 --              together (default 0 = no limit)
 --     window   seconds for rate (default 10)
+--   SEED=n lua5.1 tests/scale.lua ...   another random run (default seed 7)
 --
 -- Forever's real cap and channel rate aren't published. Run with no limits
 -- to see demand, then with guesses to see what breaks. The per-prefix
@@ -32,7 +33,7 @@ local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua
   "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "Negotiations.lua", "MailDelivery.lua",
   "RecipeData.lua", "Recipes.lua", "Minimap.lua" }
 
-math.randomseed(7)
+math.randomseed(tonumber(os.getenv("SEED") or "") or 7)
 
 ----------------------------------------------------------------------
 -- Shared state the borrowed client code sees as globals
@@ -294,8 +295,8 @@ local function login(c)
   online[#online + 1] = c
   if c.seller and not c.seeded then
     c.seeded = true -- a seller arrives with a few listings already up
-    for _ = 1, math.random(3, 8) do
-      note(c, c.BM.Store:Post(2300 + math.random(0, 99), math.random(1, 20), math.random(100, 50000), "S"))
+    for _ = 1, math.random(3, 8) do -- not timed: the channel isn't joined yet
+      c.BM.Store:Post(2300 + math.random(0, 99), math.random(1, 20), math.random(100, 50000), "S")
     end
   end
   if c.seller then
