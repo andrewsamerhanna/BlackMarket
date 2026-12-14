@@ -1,0 +1,351 @@
+-- Black Market: transport. Chunking, reassembly, throttling, and the hidden
+-- sync channel with fallbacks.
+--
+-- WoW Forever notes (checked Dec 2026, patch 1.60.1, interface 16001):
+--  * Addon messages over custom channels were refused at launch and were
+--    re-enabled in Live Update 1, but channels have a player cap and the
+--    server limits how many messages a channel accepts. So we treat the
+--    channel as a best-effort gossip bus: small, jittered, backed off on any
+--    refusal. Bulk data always goes by WHISPER.
+--  * We probe the channel by listening for our own message to echo back. If
+--    it doesn't, we fall back to GUILD plus whispers to recently seen peers.
+--  * Trial accounts can't send addon messages at all.
+local _, BM = ...
+local U = BM.Util
+local Comm = {}
+BM.Comm = Comm
+
+Comm.PREFIX = "BlkMkt"
+local MAX_MSG = 255
+local CHUNK = 250          -- payload per message after the 3-byte frame header
+local CPS, BURST = 800, 2400
+local CHANNEL_MIN_GAP = 1.0   -- seconds between our channel sends; whispers are not paced by this
+local CHANNEL_BACKOFF_MIN, CHANNEL_BACKOFF_MAX = 60, 900
+local PROBE_TIMEOUT = 12
+local REASSEMBLY_TIMEOUT = 30
+
+local queues = { {}, {} }  -- [1] urgent (own changes, replies), [2] bulk (relays, gossip)
+local tokens, lastRefill = BURST, 0
+local channelNextOK, channelBackoff = 0, 0  -- refusal backoff: channel frames are dropped until then
+local channelGapUntil = 0                  -- pacing: channel frames wait until then
+local msgCounter = 0
+local partial = {}         -- [sender .. dist .. id] = { parts, time }
+local ticker
+
+Comm.channelState = "off"  -- off | joining | probing | ok | blocked
+Comm.channelName = nil
+local channelCandidates = {}
+local probeNonce
+
+local Result = Enum and Enum.SendAddonMessageResult
+
+----------------------------------------------------------------------
+-- Helpers
+----------------------------------------------------------------------
+local function GetTime_() return GetTime() end
+
+local function IsSuccess(ok, res)
+  if not ok then return false end
+  if res == nil or res == true then return true end
+  if Result and Result.Success ~= nil then return res == Result.Success end
+  return res == 0
+end
+
+local function IsThrottle(res)
+  if not Result then return false end
+  return res == Result.AddonMessageThrottle or res == Result.ChannelThrottle
+end
+
+local function InLockdown()
+  return C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
+end
+
+function Comm:ChannelId()
+  if not self.channelName then return 0 end
+  local id = GetChannelName(self.channelName)
+  return id or 0
+end
+
+function Comm:ChannelUsable()
+  return self.channelState == "ok" and GetTime_() >= channelNextOK and self:ChannelId() > 0
+end
+
+function Comm:StatusText()
+  local s = self.channelState
+  if s == "ok" and GetTime_() < channelNextOK then s = "ok (backing off)" end
+  return "channel " .. (self.channelName or "-") .. " " .. s
+end
+
+function Comm:NotePeer(name)
+  if name and name ~= BM:Me() then BM.db.peers[name] = U.Now() end
+end
+
+function Comm:RecentPeers(maxAge, limit)
+  local now, out = U.Now(), {}
+  for name, t in pairs(BM.db.peers) do
+    if now - t <= maxAge then out[#out + 1] = { name, t } end
+  end
+  table.sort(out, function(a, b) return a[2] > b[2] end)
+  local names = {}
+  for i = 1, math.min(#out, limit or #out) do names[i] = out[i][1] end
+  return names
+end
+
+function Comm:RecentPeerCount(maxAge)
+  return #self:RecentPeers(maxAge or 3600)
+end
+
+----------------------------------------------------------------------
+-- Sending
+----------------------------------------------------------------------
+local function StartPump()
+  if ticker then return end
+  ticker = C_Timer.NewTicker(0.1, function() Comm:Pump() end)
+end
+
+-- Queue a logical message. It is split into frames:
+--   "S" .. body                      single frame
+--   "F"/"M"/"L" .. id(2 hex) .. part  first / middle / last frame
+function Comm:Send(dist, target, body, prio)
+  if BM.isTrial then return false end
+  if dist == "CHANNEL" then
+    if not self:ChannelUsable() then return false end
+    target = nil
+  end
+  prio = prio or 2
+  local q = queues[prio]
+  if #body + 1 <= MAX_MSG then
+    q[#q + 1] = { dist = dist, target = target, text = "S" .. body }
+  else
+    msgCounter = (msgCounter + 1) % 256
+    local id = string.format("%02x", msgCounter)
+    local pos, n = 1, 0
+    while pos <= #body do
+      local part = body:sub(pos, pos + CHUNK - 1)
+      pos = pos + CHUNK
+      local tag = (n == 0) and "F" or (pos > #body and "L" or "M")
+      q[#q + 1] = { dist = dist, target = target, text = tag .. id .. part }
+      n = n + 1
+    end
+  end
+  StartPump()
+  return true
+end
+
+function Comm:Whisper(target, body, prio)
+  return self:Send("WHISPER", target, body, prio)
+end
+
+-- Reach as many peers as we can with one small message.
+function Comm:Broadcast(body, prio)
+  if self:ChannelUsable() then
+    return self:Send("CHANNEL", nil, body, prio)
+  end
+  local sent = false
+  if BM.db.settings.useGuild and IsInGuild and IsInGuild() then
+    sent = self:Send("GUILD", nil, body, prio) or sent
+  end
+  return sent
+end
+
+local function Refill()
+  local now = GetTime_()
+  tokens = math.min(BURST, tokens + (now - lastRefill) * CPS)
+  lastRefill = now
+end
+
+local function DropChannelFrames(q)
+  for i = #q, 1, -1 do
+    if q[i].dist == "CHANNEL" then table.remove(q, i) end
+  end
+end
+
+function Comm:ChannelRefused(reason)
+  channelBackoff = channelBackoff == 0 and CHANNEL_BACKOFF_MIN or math.min(channelBackoff * 2, CHANNEL_BACKOFF_MAX)
+  channelNextOK = GetTime_() + channelBackoff
+  DropChannelFrames(queues[1])
+  DropChannelFrames(queues[2])
+  BM:Debug("channel refused (" .. tostring(reason) .. "), backing off " .. channelBackoff .. "s")
+end
+
+function Comm:Pump()
+  if InLockdown() then return end
+  Refill()
+  for p = 1, #queues do
+    local q = queues[p]
+    while q[1] do
+      local item = q[1]
+      local cost = #item.text + 40
+      if tokens < cost then return end
+      if item.dist == "CHANNEL" then
+        if GetTime_() < channelNextOK then
+          DropChannelFrames(q) -- gossip is disposable; it will be re-sent later
+          break
+        end
+        if GetTime_() < channelGapUntil then break end -- pace: wait, try the next queue
+        item.channelId = self:ChannelId()
+        if item.channelId == 0 then DropChannelFrames(q) break end
+      end
+      local target = item.dist == "CHANNEL" and item.channelId or item.target
+      local ok, res = pcall(C_ChatInfo.SendAddonMessage, self.PREFIX, item.text, item.dist, target)
+      if IsSuccess(ok, res) then
+        table.remove(q, 1)
+        tokens = tokens - cost
+        if item.dist == "CHANNEL" then
+          channelGapUntil = GetTime_() + CHANNEL_MIN_GAP
+        end
+      elseif item.dist == "CHANNEL" then
+        self:ChannelRefused(res)
+        break
+      elseif IsThrottle(res) then
+        tokens = 0
+        return
+      else
+        item.tries = (item.tries or 0) + 1
+        if item.tries >= 3 then table.remove(q, 1) end
+        return
+      end
+    end
+  end
+  if not queues[1][1] and not queues[2][1] and ticker then
+    ticker:Cancel()
+    ticker = nil
+  end
+end
+
+-- The server sometimes accepts a send and then refuses it with a system
+-- message. Treat those as a channel refusal.
+local REFUSAL_PATTERNS = {
+  "not permitted in this channel",
+  "messages that can be sent to this channel is limited",
+}
+
+----------------------------------------------------------------------
+-- Receiving
+----------------------------------------------------------------------
+local function Deliver(body, dist, sender)
+  if body:sub(1, 2) == "P^" then
+    if sender == BM:Me() and dist == "CHANNEL" and body == "P^" .. tostring(probeNonce) then
+      Comm.channelState = "ok"
+      channelBackoff = 0
+      BM:Debug("channel probe echoed, channel sync on")
+      BM:Fire("SYNC_STATE", "ok")
+    end
+    return
+  end
+  if sender == BM:Me() then return end
+  Comm:NotePeer(sender)
+  BM.Sync:OnMessage(body, dist, sender)
+end
+
+function Comm:OnAddonMessage(prefix, text, dist, sender)
+  if prefix ~= self.PREFIX then return end
+  sender = BM.NormalizeName(sender)
+  if not sender or #text < 1 then return end
+  local tag = text:sub(1, 1)
+  if tag == "S" then
+    return Deliver(text:sub(2), dist, sender)
+  end
+  local id, part = text:sub(2, 3), text:sub(4)
+  local key = sender .. dist .. id
+  local now = GetTime_()
+  if tag == "F" then
+    partial[key] = { parts = { part }, time = now }
+  elseif tag == "M" or tag == "L" then
+    local p = partial[key]
+    if not p then return end
+    p.parts[#p.parts + 1] = part
+    p.time = now
+    if tag == "L" then
+      partial[key] = nil
+      Deliver(table.concat(p.parts), dist, sender)
+    end
+  end
+  for k, p in pairs(partial) do
+    if now - p.time > REASSEMBLY_TIMEOUT then partial[k] = nil end
+  end
+end
+
+----------------------------------------------------------------------
+-- Channel join and probe
+----------------------------------------------------------------------
+local function HideChannelFromChat(name)
+  local remove = ChatFrame_RemoveChannel or (ChatFrameUtil and ChatFrameUtil.RemoveChannel)
+  if not remove then return end
+  for i = 1, (NUM_CHAT_WINDOWS or 10) do
+    local f = _G["ChatFrame" .. i]
+    if f then pcall(remove, f, name) end
+  end
+end
+
+function Comm:Probe()
+  if self:ChannelId() == 0 then
+    self.channelState = "blocked"
+    return
+  end
+  self.channelState = "probing"
+  probeNonce = math.random(100000, 999999)
+  local id = self:ChannelId()
+  local ok, res = pcall(C_ChatInfo.SendAddonMessage, self.PREFIX, "SP^" .. probeNonce, "CHANNEL", id)
+  if not IsSuccess(ok, res) then
+    self.channelState = "blocked"
+  end
+  C_Timer.After(PROBE_TIMEOUT, function()
+    if Comm.channelState == "probing" then
+      Comm.channelState = "blocked"
+      BM:Debug("channel probe got no echo, using guild and whispers")
+      BM:Fire("SYNC_STATE", "blocked")
+    end
+  end)
+end
+
+function Comm:TryJoin(i)
+  local name = channelCandidates[i]
+  if not name then
+    self.channelState = "blocked"
+    BM:Fire("SYNC_STATE", "blocked")
+    return
+  end
+  self.channelName = name
+  self.channelState = "joining"
+  if GetChannelName(name) == 0 then
+    JoinTemporaryChannel(name)
+  end
+  C_Timer.After(3, function()
+    if GetChannelName(name) > 0 then
+      HideChannelFromChat(name)
+      Comm:Probe()
+    else
+      Comm:TryJoin(i + 1) -- full, banned or passworded: try the next name
+    end
+  end)
+end
+
+function Comm:JoinChannel()
+  if not BM.db.settings.useChannel or BM.isTrial then return end
+  local faction = UnitFactionGroup("player") == "Horde" and "H" or "A"
+  local base = "BlackMarket" .. faction
+  channelCandidates = { base, base .. "2", base .. "3" }
+  self:TryJoin(1)
+end
+
+function Comm:Init()
+  C_ChatInfo.RegisterAddonMessagePrefix(self.PREFIX)
+  lastRefill = GetTime_()
+  BM:RegisterEvent("CHAT_MSG_ADDON", function(_, prefix, text, dist, sender)
+    Comm:OnAddonMessage(prefix, text, dist, sender)
+  end)
+  BM:RegisterEvent("CHAT_MSG_SYSTEM", function(_, msg)
+    if not msg or Comm.channelState ~= "ok" then return end
+    local lower = msg:lower()
+    for _, pat in ipairs(REFUSAL_PATTERNS) do
+      if lower:find(pat, 1, true) then return Comm:ChannelRefused("system message") end
+    end
+  end)
+  -- Join after General/Trade so we don't take their channel numbers.
+  C_Timer.After(8, function() Comm:JoinChannel() end)
+  -- Re-probe a blocked channel every 10 minutes; Blizzard has toggled this before.
+  C_Timer.NewTicker(600, function()
+    if Comm.channelState == "blocked" and BM.db.settings.useChannel then Comm:JoinChannel() end
+  end)
+end
