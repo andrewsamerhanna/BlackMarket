@@ -19,5 +19,6 @@ Inquiries.lua
 Presence.lua
 Deliveries.lua
 Negotiations.lua
+MailDelivery.lua
 UI.lua
 Minimap.lua

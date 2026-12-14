@@ -89,6 +89,15 @@ The window works like the auction house.
   Requests and offers to a player who's offline are sent again once they're back
   online. A completed trade with the other player is noted automatically.
 
+  **Mail delivery:** once you're the seller in a deal with mail delivery accepted,
+  opening a mailbox pops up "Deliver X to Y by mail?". It warns that mail with items
+  takes 1 hour to arrive and says whether Cash on Delivery is available. *Yes, fill in
+  mail* switches to Send Mail and fills in To (the buyer), Subject and a Body with the
+  trade details (item, quantity, price each and total, the agreed offer if any, the
+  buyer's delivery details). Attach the items and press Send yourself. The deal is then
+  marked *Mailed* on both sides. *Not now* skips it until you next open a mailbox; with
+  several deliveries, the next one pops up after each.
+
   Contacts are picked up from whispers: anyone who whispers you a link to an item you
   have listed (which is what the *Contact* button sends) shows up under that listing,
   even if they don't have the addon. With several listings of one item, the price in

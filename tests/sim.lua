@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "Negotiations.lua", "UI.lua", "Minimap.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "Negotiations.lua", "MailDelivery.lua", "UI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -899,6 +899,43 @@ end)
 check(ui16_ok, "Negotiations and My Listings draw from both sides" .. (ui16_ok and "" or (": " .. tostring(ui16_err))))
 D:Close(d.key)
 check(#D:List() == 2, "Remove from list hides a finished deal")
+
+print("17. Mail delivery from the mailbox")
+-- Bea asks for mail on Sven's direct-or-mail sale; Sven accepts; they agree 26c.
+local ml = Sv.BM.Store:Post(2800, 4, 30, "S", "", nil, "M")
+advance(30)
+By.BM.UI:Contact(By.BM.Store:GetSeller("Sven").listings[ml.n])
+By.BM.Deliveries:Request("Sven#" .. ml.n, "M", "to Bea Alt")
+advance(5)
+local xs17 = find(NS, "seller", "Sven", ml.n, "Bea")
+NS:AnswerDelivery(xs17, "A")
+NB:MakeOffer(find(NB, "buyer", "Sven", ml.n, "Sven"), 26)
+advance(5)
+NS:AnswerOffer(find(NS, "seller", "Sven", ml.n, "Bea"), "A")
+advance(5)
+local MD = Sv.BM.MailDelivery
+local pend = MD:Pending()
+check(#pend == 1 and pend[1].other == "Bea" and pend[1].l.n == ml.n, "an agreed mail delivery waits for the seller")
+local to, subject, body = MD:Compose(pend[1])
+check(to == "Bea" and subject == "Black Market: Item2800 x4", "mail is addressed to the buyer with the item as subject")
+check(body:find("Item: Item2800 x4", 1, true) and body:find("Seller: Sven", 1, true) and body:find("Buyer: Bea", 1, true)
+  and body:find("Delivery details: to Bea Alt", 1, true), "the body breaks down the trade")
+check(body:find("1s 4c total") ~= nil and body:find("agreed offer") ~= nil, "the body uses the agreed price")
+check(MD:PopupText(pend[1], 1, 1):find("1 hour") and MD:PopupText(pend[1], 1, 1):find("Cash on Delivery is disabled"), "popup warns about the hour and says COD is off here")
+local boxes = {}
+local function box(name) local b = { SetText = function(self, t) boxes[name] = t end } Sv.env[name] = b end
+box("SendMailNameEditBox") box("SendMailSubjectEditBox") box("SendMailBodyEditBox")
+Sv:fire("MAIL_SHOW")
+advance(1)
+MD:Fill(pend[1])
+check(boxes.SendMailNameEditBox == "Bea" and boxes.SendMailSubjectEditBox == subject and boxes.SendMailBodyEditBox == body, "Yes fills To, Subject and Body")
+Sv.env.SendMail("Bea", subject, body)
+Sv:fire("MAIL_SEND_SUCCESS")
+advance(5)
+check(#MD:Pending() == 0 and pend[1].rec.mailed, "sending it marks the deal mailed")
+local xb17 = find(NB, "buyer", "Sven", ml.n, "Sven")
+check(xb17.rec.mailed and NB:Progress(xb17):find("Mailed"), "the buyer sees it was mailed")
+Sv:fire("MAIL_CLOSED")
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",

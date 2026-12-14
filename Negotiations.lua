@@ -13,7 +13,8 @@
 -- buyer.
 --
 -- Wire (addon whisper; older clients ignore it):
---   O lister n action price   action "O" offer, "R" received, "A" accept, "D" decline
+--   O lister n action price   action "O" offer, "R" received, "A" accept, "D" decline,
+--                             "M" the seller mailed the items (MailDelivery.lua)
 -- An offer we made is resent every few minutes while the other player is
 -- online until they confirm it arrived.
 local _, BM = ...
@@ -133,6 +134,7 @@ end
 function Neg:Progress(x)
   local r = x.rec
   if r.traded then return "Traded " .. U.Age(r.traded) .. " ago" end
+  if r.mailed then return "|cff40ff40Mailed " .. U.Age(r.mailed) .. " ago|r" end
   if self:NeedsAnswer(x) then return "|cffffd000Your answer|r" end
   local o = r.offer
   if o and o.status == "A" then return "Price agreed" end
@@ -183,6 +185,11 @@ function Neg:AnswerDelivery(x, answer)
   return BM.Deliveries:Answer(x.l, x.other, answer)
 end
 
+-- Tell the buyer we mailed their items.
+function Neg:NotifyMailed(x)
+  SendOffer(x, "M", 0)
+end
+
 -- Remove from the list (doesn't tell the other player).
 function Neg:Dismiss(x)
   if x.mine then x.rec.hidden = true else BM.Deliveries:Close(x.rec.key) end
@@ -210,7 +217,10 @@ function Neg:OnOffer(sender, lister, n, action, price)
     return
   end
   local label = BM.Store:ItemLabel(l)
-  if action == "O" then
+  if action == "M" then
+    rec.mailed = U.Now()
+    BM:Print(string.format("%s mailed you %s. Mail with items takes up to an hour to arrive.", sender, label))
+  elseif action == "O" then
     if price < 1 then return end
     rec.offer = { price = price, by = "them", status = "open", at = U.Now() }
     SendOffer({ other = sender, lister = lister, n = n }, "R", price)
