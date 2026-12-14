@@ -85,7 +85,7 @@ The window works like the auction house.
   fee in front of them as an offer in *Negotiations > As Buyer*, where they *Accept*,
   *Decline* or *Counter*. The crafter follows it in *Negotiations > As Seller*. Every
   bid on a request shows under it, so the requester can compare them. Your own
-  requests are in *My Listings > As Buyer*; *Edit* reopens the recipe with your
+  requests are in *My Listings > Requests*; *Edit* reopens the recipe with your
   request filled in, and *Filled* takes it down.
 
   **Lockboxes:** the last entry, *Lockpicking (Rogue) > Lockboxes*, lists the
@@ -100,7 +100,7 @@ The window works like the auction house.
   The Post tab is for selling now. Picking *I'm requesting it* there jumps to the
   item's recipe under Requests, if a profession makes it. Requests made with older
   versions can still be edited and cancelled from My Listings.
-- **My Listings** has two views. *As Seller* shows what you have for sale, *As Buyer*
+- **My Listings** has two views. *Selling* shows what you have for sale, *Requests*
   your requests. Each line shows how many of the item are in your bags and bank (red
   when you don't have enough; the bank count is from your last bank visit) and has
   four buttons:
