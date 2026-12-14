@@ -82,8 +82,21 @@ pay.
 The coin button on the minimap opens the board (right-click opens My Listings).
 Drag it to move it around the minimap edge; its spot is saved per character.
 
-Slash commands: `/bm status`, `/bm sync`, `/bm channel on|off`, `/bm minimap`
-(hide or show the minimap button), `/bm wipe`, `/bm debug`.
+### Slash commands
+
+`/blackmarket` works anywhere `/bm` does.
+
+| Command | What it does |
+| --- | --- |
+| `/bm` (or `/bm show`) | Opens or closes the Black Market window. |
+| `/bm status` | Prints how many listings you have cached, from how many sellers and how many are yours, plus the sync state and how many other Black Market users you've heard from in the last hour. |
+| `/bm sync` | Asks other players for updates right now instead of waiting for the next automatic sync. Use it if the board looks out of date. |
+| `/bm diag` | Prints sync diagnostics: your name as the addon sees it, the hidden channel's state and probe result, message backoff and queue, trial and guild status, recent peers and the last few messages received. Send this output when reporting a sync problem. |
+| `/bm channel on\|off` | Turns the hidden sync channel on or off. Off means syncing only through your guild and whispers. Takes effect after `/reload`. |
+| `/bm minimap` | Hides or shows the minimap button. |
+| `/bm wipe` | Forgets every other player's listings stored on your computer. Your own listings are kept. The board fills back up as you sync with other players. |
+| `/bm debug` | Turns debug messages in chat on or off. Only useful when tracking down a bug. |
+| `/bm help` (or anything else) | Lists the commands in chat. |
 
 ## How sync works
 
