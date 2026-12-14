@@ -522,6 +522,21 @@ check(#leather >= 1 and allLeather, "category filter returns only leather for sa
 check(#V.BM.Store:Query({ side = "B", classID = 7 }) >= 1, "category filter works on requests too")
 check(#V.BM.Store:Query({ side = "S", classID = 9 }) == 0, "an empty category returns nothing")
 
+print("10c. Window builds and refreshes (fake widgets)")
+local ui_ok, ui_err = pcall(function()
+  local UI = S.BM.UI
+  UI:Toggle()
+  UI:ShowTab("browse")
+  UI:Refresh()
+  UI:ShowTab("mine")
+  UI:ShowTab("post")
+  local mine = S.BM.Store:ListingsFor(S.BM:Me())
+  UI:BeginEdit(mine[1])
+  UI:EndEdit()
+  UI:CancelListing(mine[1])
+end)
+check(ui_ok, "window code runs without errors" .. (ui_ok and "" or (": " .. tostring(ui_err))))
+
 print("11. Our name arrives in a different form than UnitName (surnames)")
 local Gw = Client.new("Gwen", { wire = "Gwen Ashby" })
 Gw:login()

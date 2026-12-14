@@ -25,39 +25,45 @@ compartment menu, if your client has one.
 The window works like the auction house.
 
 - **Browse** shows every listing your client knows about. Search by item, seller or
-  note. Switch between *For sale* and *Wanted*. Click *Price each* or *Age* to sort.
-  *Contact* opens a whisper to the seller with the item, quantity and price already
-  filled in.
+  note. Switch between *For Sale* and *Requests*. Pick a category on the left (Weapon,
+  Armor, Trade Goods...) to narrow the list; the selected category opens to show the
+  item types listed in it. Click *Price each* or *Age* to sort. *Contact* opens a
+  whisper to the seller (or requester) with the item, quantity and price filled in.
 - **Post**: drop an item on the slot or Shift-click it in your bags, then set the
   quantity and the price per item, and click *Post listing*. It shows how many you
-  have and the lowest price on the board.
+  have and the lowest price on the board. Items that can't be traded (Bind on Pickup,
+  quest, account-bound) can't be posted at all, and soulbound items can't be listed
+  for sale.
 - **My Listings** shows what you have up, with how many of each item are in your bags
   and bank (red when you don't have enough). The bank count is from your last bank
-  visit. Each listing has three buttons:
-  - *Sold* takes it off the market everywhere.
+  visit. Each listing has four buttons:
+  - *Sold* (*Filled* for requests) takes it off the market everywhere.
   - *Pending* holds it for a buyer. Other players see it greyed out as pending, and
     it goes back on sale by itself after 24 hours. *Release* ends the hold early.
   - *Edit* reopens it in the Post tab so you can change the quantity, price or note and
-    relist it.
+    relist it. The edit screen also has *Cancel listing*.
+  - *Cancel* takes it down. Click it twice to confirm.
 
 ### Protecting your listings
 
-If a listed item leaves your inventory, its listing is cancelled automatically, so
-nobody contacts you about something you no longer have. This applies when you:
+Listings follow what you actually hold, so nobody contacts you about something you
+no longer have. When listed items leave your bags and bank and you're left with fewer
+than you listed, the listing drops to what you have left, and is removed at zero.
+List 105 Light Leather, use or vendor 26, and the listing shows 79. This covers
+using, destroying, mailing, trading, auctioning and vendoring. If you trade to the
+player who contacted you about the listing, that part is recorded as sold. Listings
+never grow back by themselves: use *Edit* if you get more.
 
-- send it in the mail,
-- complete a trade with it (if the other player is the one who contacted you about
-  it, the listing is marked sold instead),
-- post it on the auction house,
-- sell it to a vendor.
+Losing items you didn't list changes nothing (hold 200, list 100, use 50: still 100).
+Splitting a stack doesn't count. The bank counts as of your last visit.
 
 You're warned first. A popup appears when you attach a listed item to mail, put it
 in a trade window, or place it in an auction house sell slot. Tooltips on listed
-items say they're listed, and while a vendor is open they warn that selling cancels
-the listing. A vendor sale can't be intercepted before it happens, so you also get a
+items say they're listed, and while a vendor is open they warn that selling lowers
+the listed quantity. A vendor sale can't be intercepted before it happens, so you also get a
 chat warning when you open a vendor with listed items in your bags.
 
-Only *for sale* listings are affected. *Wanted* listings are left alone.
+Only *for sale* listings are affected. Requests are left alone.
 
 When a trade window opens with someone whose listing you contacted, the addon prints
 what they listed so you can check the price.
