@@ -53,8 +53,9 @@ The window works like the auction house.
   listed. From then on the Post tab fills the price with the auction house's lowest
   price when you pick an item, for sales and requests alike, and shows it beside the
   price boxes with how long ago the scan ran. If you type your own price it's left
-  alone; *AH price* puts the scanned price back. The status line at the bottom says
-  when the last scan was. The game allows one full scan every 15 minutes (shared with
+  alone; *AH price* puts the scanned price back. Hovering *Scan AH* says
+  when the last scan was. (The status line at the bottom shows only the sync state
+  and how many Black Market players you've heard from in the last hour.) The game allows one full scan every 15 minutes (shared with
   other addons' full scans), and a full scan started by another addon, such as
   Auctionator's, is captured too.
 - **Craft requests**: *Browse > Requests* lists every WoW Forever recipe on the left,

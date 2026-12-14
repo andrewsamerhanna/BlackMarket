@@ -104,3 +104,29 @@ function U.MoneyPlain(copper)
   if c > 0 or #out == 0 then out[#out + 1] = c .. "c" end
   return table.concat(out, " ")
 end
+
+-- Anchor GameTooltip to `owner` on whichever side has room, and keep it on
+-- screen: it opens toward the screen's centre (left of owners on the right
+-- half, right of owners on the left; growing down from owners in the top half,
+-- up from those in the bottom), and is clamped to the screen edges.
+function U.TipOwner(owner)
+  local tip = GameTooltip
+  local x, y = owner.GetCenter and owner:GetCenter()
+  local w, h = UIParent and UIParent:GetWidth(), UIParent and UIParent:GetHeight()
+  if type(x) ~= "number" or type(w) ~= "number" then
+    tip:SetOwner(owner, "ANCHOR_RIGHT")
+    return
+  end
+  local scale = owner:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  x, y = x * scale, y * scale
+  tip:SetOwner(owner, "ANCHOR_NONE")
+  tip:ClearAllPoints()
+  local right, top = x > w / 2, y > h / 2
+  local v = top and "TOP" or "BOTTOM"
+  if right then
+    tip:SetPoint(v .. "RIGHT", owner, v .. "LEFT", -4, 0)
+  else
+    tip:SetPoint(v .. "LEFT", owner, v .. "RIGHT", 4, 0)
+  end
+  tip:SetClampedToScreen(true)
+end

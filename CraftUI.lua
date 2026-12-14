@@ -164,7 +164,7 @@ local function BuildTree(view)
       local e = self.entry
       if not (e and e.node and e.node.kind == "recipe") then return end
       local r = e.node.r
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      BM.Util.TipOwner(self)
       if r.item > 0 then GameTooltip:SetItemByID(r.item)
       elseif GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(r.spell)
       else GameTooltip:SetText(r.name) end
@@ -322,7 +322,7 @@ local function BuildDetail(view, x)
   d.icon:SetScript("OnEnter", function(self)
     local r = d.recipe
     if not r then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    BM.Util.TipOwner(self)
     if r.item > 0 then GameTooltip:SetItemByID(r.item)
     elseif GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(r.spell) end
     GameTooltip:Show()
@@ -373,7 +373,7 @@ local function BuildDetail(view, x)
     line.total:SetPoint("LEFT", 312, 0)
     line:SetScript("OnEnter", function(self)
       if not self.id then return end
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      BM.Util.TipOwner(self)
       GameTooltip:SetItemByID(self.id)
       GameTooltip:Show()
     end)
@@ -461,7 +461,7 @@ local function BuildList(view, x)
     row:SetScript("OnEnter", function(self)
       local l = self.listing
       if not l then return end
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      BM.Util.TipOwner(self)
       W.SetListingTooltip(l)
       if l.note ~= "" then GameTooltip:AddLine("Note: " .. l.note, 1, 1, 1, true) end
       GameTooltip:AddLine("Requester: " .. l.seller .. "  ·  " .. BM.Presence:Describe(l.seller), BM.Presence:Color(l.seller))

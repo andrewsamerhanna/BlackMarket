@@ -179,7 +179,7 @@ local function CreateRow(parent, i, actions, width, widths)
 
   row:SetScript("OnEnter", function(self)
     if not self.listing then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    BM.Util.TipOwner(self)
     SetListingTooltip(self.listing)
     if self.listing.note ~= "" then
       GameTooltip:AddLine(" ")
@@ -528,7 +528,7 @@ local function BuildBrowse(parent)
     hit:SetAllPoints(w)
     hit:EnableMouse(true)
     hit:SetScript("OnEnter", function(self)
-      GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+      BM.Util.TipOwner(self)
       GameTooltip:SetText(w == lvl and "Level required to wear or use the item." or
         "Profession skill needed to craft it.", 1, 1, 1, 1, true)
       GameTooltip:Show()
@@ -765,7 +765,7 @@ local function BuildPost(parent)
   end)
   slot:SetScript("OnEnter", function(self)
     if not post.itemID then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    BM.Util.TipOwner(self)
     GameTooltip:SetItemByID(post.itemID)
     GameTooltip:Show()
   end)
@@ -824,7 +824,7 @@ local function BuildPost(parent)
     post.priceTyped = false
   end)
   p.ahPrice:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    BM.Util.TipOwner(self)
     GameTooltip:SetText("Use the lowest buyout per item from the last auction house scan.", 1, 1, 1, 1, true)
     GameTooltip:Show()
   end)
@@ -962,7 +962,7 @@ local function BuildPost(parent)
     UI:ShowTab("mine")
   end)
   p.removeListing:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    BM.Util.TipOwner(self)
     GameTooltip:SetText("Take this listing down. Click twice to confirm.", 1, 1, 1, 1, true)
     GameTooltip:Show()
   end)
@@ -1124,7 +1124,7 @@ local function BuildMine(parent)
     end)
     for _, b in ipairs(row.buttons) do
       b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        BM.Util.TipOwner(self)
         local tips = {
           Sold = "Mark as sold and take it off the market.",
           Filled = "Mark the request as filled and take it down.",
@@ -1149,7 +1149,7 @@ local function BuildMine(parent)
     row.expand:SetScript("OnClick", Open)
     row:SetScript("OnClick", Open)
     row.expand:SetScript("OnEnter", function(self)
-      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      BM.Util.TipOwner(self)
       GameTooltip:SetText("Players who contacted you about this listing. Click to see them in Negotiations.", 1, 1, 1, 1, true)
       GameTooltip:Show()
     end)
@@ -1242,7 +1242,7 @@ local function BuildNegotiations(parent)
     row:SetScript("OnEnter", function(self)
       local e = self.e
       if not e then return end
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      BM.Util.TipOwner(self)
       if e.x then
         local x = e.x
         GameTooltip:SetText(x.other, BM.Presence:Color(x.other))
@@ -1574,11 +1574,10 @@ function UI:Refresh()
 end
 
 function UI:RefreshStatus()
-  local st = BM.Store:Stats()
   local sync = BM.Comm.channelState == "ok" and "|cff40ff40live|r"
     or (BM.Comm.channelState == "blocked" and "|cffffd000guild and whispers only|r" or "|cff999999connecting|r")
-  frame.status:SetText(string.format("Sync %s  ·  %d players this hour  ·  %d listings from %d sellers  ·  %s",
-    sync, BM.Comm:RecentPeerCount(), st.listings, st.sellers, BM.AHScan:LastScannedText()))
+  local peers = BM.Comm:RecentPeerCount()
+  frame.status:SetText(string.format("Sync %s  ·  %d player%s", sync, peers, peers == 1 and "" or "s"))
   local scanState, scanProgress = BM.AHScan:GetState()
   if scanState == "waiting" then
     frame.scan:SetText("Waiting...")
@@ -1658,7 +1657,7 @@ function UI:Build()
     C_Timer.After(10, function() self:Enable() end)
   end)
   sync:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    BM.Util.TipOwner(self)
     GameTooltip:SetText("Ask other players for updates now (same as /bm sync).", 1, 1, 1, 1, true)
     GameTooltip:Show()
   end)
@@ -1670,7 +1669,7 @@ function UI:Build()
   scan:SetPoint("LEFT", sync, "RIGHT", 4, 0)
   scan:SetScript("OnClick", function() BM.AHScan:Start() end)
   scan:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    BM.Util.TipOwner(self)
     GameTooltip:SetText("Scan the auction house for the lowest price of every item (same as /bm scan). "
       .. "The Post tab fills its price from this.", 1, 1, 1, 1, true)
     local t = BM.AHScan:LastScanned()
