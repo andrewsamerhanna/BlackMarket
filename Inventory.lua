@@ -2,10 +2,13 @@
 --  * Counts each listed item in your bags and bank (bank as of your last visit).
 --  * Warns when a listed item is put in the mail, a trade, or the auction house,
 --    and flags it in tooltips while a vendor is open.
---  * Cancels the listing once the item actually leaves: mail sent, trade
---    completed, auction posted, or sold to a vendor. Trading it to the player
---    who contacted you about it counts as a sale.
--- Only "for sale" listings are touched; "wanted" listings are left alone.
+--  * Keeps the listed quantity in step with what you hold. When items leave
+--    (used, vendored, mailed, traded, auctioned, destroyed) and you're left
+--    with fewer than you listed, the listing drops to what you have left, and
+--    is removed at zero. Trading it to the player who contacted you about it
+--    counts as a sale.
+--  * Blocks soulbound items from being listed for sale.
+-- Only "for sale" listings are touched; requests are left alone.
 local _, BM = ...
 local U = BM.Util
 local Inv = {}
@@ -13,17 +16,16 @@ BM.Inventory = Inv
 
 local ctx = { merchant = false, mail = false, trade = false, auction = false, bank = false }
 local warned = {}          -- [context .. itemID] = true, reset when that window closes
-local mailItems = {}       -- itemIDs currently attached to the outgoing mail
-local mailSending = nil    -- snapshot of mailItems taken when SendMail was called
-local tradeItems = {}      -- [slot] = itemID we put in the trade window
 local tradePartner = nil
-local merchantSnapshot = {}-- [itemID] = bag count when the vendor opened
+local recent = { context = nil, partner = nil, untilTime = 0 } -- what just moved items out
+local lastHeld = {}        -- [itemID] = bags + bank at the last check
 
 local CONTEXT_WORDS = {
   mail = { "mail", "mailed" },
   trade = { "trade", "traded" },
   auction = { "post on the auction house", "auctioned" },
   merchant = { "sell to a vendor", "vendored" },
+  used = { "use", "used or destroyed" },
 }
 
 ----------------------------------------------------------------------
@@ -68,6 +70,34 @@ local function ListedItemIDs()
     if l.side == "S" then ids[l.itemID] = true end
   end
   return ids
+end
+
+-- Everything we hold: bags plus bank (bank as of the last visit).
+function Inv:HeldCount(itemID)
+  return self:BagCount(itemID) + (self:BankCount(itemID))
+end
+
+-- True when every copy of the item in our bags is soulbound.
+function Inv:AllCopiesBound(itemID)
+  if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then return false end
+  local found, unbound = false, false
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+      local info = C_Container.GetContainerItemInfo(bag, slot)
+      if info and info.itemID == itemID then
+        found = true
+        if not info.isBound then unbound = true end
+      end
+    end
+  end
+  return found and not unbound
+end
+
+-- Why this item can't be listed (side "S" sell / "B" request), or nil.
+function Inv:CannotListReason(itemID, side)
+  local why = BM.Store:UntradeableReason(itemID)
+  if why then return why end
+  if side ~= "B" and self:AllCopiesBound(itemID) then return "soulbound" end
 end
 
 function Inv:SnapshotBank()
@@ -128,52 +158,89 @@ function Inv:Warn(context, itemID)
     msg = string.format("%s is listed for %s.\n\nCompleting this trade marks the listing as sold.",
       ItemText(itemID), tradePartner)
   else
-    msg = string.format("%s is listed on the Black Market (x%d at %s each).\n\nIf you %s it, the listing will be cancelled.",
+    msg = string.format("%s is listed on the Black Market (x%d at %s each).\n\nIf you %s it, the listing drops to however many you have left.",
       ItemText(itemID), l.count, U.MoneyPlain(l.price), words[1])
   end
   ShowWarning(msg)
   BM:Print((msg:gsub("\n+", " ")))
 end
 
-function Inv:AutoCancel(itemID, context)
-  local words = CONTEXT_WORDS[context]
+local function Context()
+  for _, name in ipairs({ "merchant", "mail", "trade", "auction" }) do
+    if ctx[name] then return name end
+  end
+  if recent.context and GetTime() < recent.untilTime then return recent.context end
+  return "used"
+end
+
+local function OwnSellListings(itemID)
+  local out = {}
   for _, l in ipairs(BM.Store:OwnListingsForItem(itemID)) do
-    if l.side == "S" then
-      local reason = words and words[2] or context
-      local partner = context == "trade" and tradePartner
-      local contact = partner and BM.db.contacts[partner]
-      if contact and contact.key == l.key then
-        reason = "sold"
-        BM.db.contacts[partner] = nil
-      end
-      BM.Store:Remove(l.n, reason)
-      if reason == "sold" then
-        BM:Print(string.format("Marked %s x%d as sold to %s.", ItemText(itemID), l.count, partner))
-      else
-        BM:Print(string.format("Cancelled your listing of %s x%d because you %s it.", ItemText(itemID), l.count, reason))
-      end
+    if l.side == "S" then out[#out + 1] = l end
+  end
+  return out
+end
+
+-- Compare what we hold with what we listed and shrink listings that now
+-- promise more than we have. Only reacts to items leaving: listing more than
+-- you carry (e.g. some are on an alt) is fine until your count drops.
+function Inv:Reconcile(itemID)
+  if GetCursorInfo and GetCursorInfo() == "item" then return end -- mid-move or split; wait
+  local held = self:HeldCount(itemID)
+  local before = lastHeld[itemID]
+  lastHeld[itemID] = held
+  if not before or held >= before then return end
+  local listings = OwnSellListings(itemID)
+  local listed = 0
+  for _, l in ipairs(listings) do listed = listed + l.count end
+  local excess = listed - held
+  if excess <= 0 then return end
+
+  local context = Context()
+  local partner = context == "trade" and (recent.partner or tradePartner)
+  local contact = partner and BM.db.contacts[partner]
+  -- The listing the trade partner asked about is cut first and counts as sold;
+  -- after that, newest listings shrink first.
+  table.sort(listings, function(a, b)
+    local ac, bc = contact and contact.key == a.key, contact and contact.key == b.key
+    if ac ~= bc then return ac end
+    return a.created > b.created
+  end)
+  for _, l in ipairs(listings) do
+    if excess <= 0 then break end
+    local cut = math.min(l.count, excess)
+    excess = excess - cut
+    local old = l.count
+    local sold = contact and contact.key == l.key
+    local reason = sold and "sold" or CONTEXT_WORDS[context][2]
+    BM.Store:Shrink(l.n, old - cut, reason)
+    if sold and old - cut < 1 then BM.db.contacts[partner] = nil end
+    local item = ItemText(itemID)
+    if sold and old - cut < 1 then
+      BM:Print(string.format("Marked %s x%d as sold to %s.", item, old, partner))
+    elseif sold then
+      BM:Print(string.format("Sold %d of %s to %s. Your listing now shows %d.", cut, item, partner, old - cut))
+    elseif old - cut < 1 then
+      BM:Print(string.format("Removed your listing of %s: you have none left (%s).", item, reason))
+    else
+      BM:Print(string.format("Your listing of %s now shows %d (was %d): %d %s.", item, old - cut, old, cut, reason))
     end
   end
+end
+
+function Inv:ReconcileAll()
+  for itemID in pairs(ListedItemIDs()) do self:Reconcile(itemID) end
 end
 
 ----------------------------------------------------------------------
 -- Mail
 ----------------------------------------------------------------------
 local function ScanMail()
-  wipe(mailItems)
   for i = 1, (ATTACHMENTS_MAX_SEND or 12) do
     local link = GetSendMailItemLink and GetSendMailItemLink(i)
     local id = link and tonumber(link:match("item:(%d+)"))
-    if id then
-      mailItems[#mailItems + 1] = id
-      Inv:Warn("mail", id)
-    end
+    if id then Inv:Warn("mail", id) end
   end
-end
-
-local function OnSendMail()
-  mailSending = {}
-  for i, id in ipairs(mailItems) do mailSending[i] = id end
 end
 
 ----------------------------------------------------------------------
@@ -182,43 +249,12 @@ end
 local function ScanTradeSlot(slot)
   local link = GetTradePlayerItemLink and GetTradePlayerItemLink(slot)
   local id = link and tonumber(link:match("item:(%d+)"))
-  tradeItems[slot] = id
   if id then Inv:Warn("trade", id) end
 end
 
 ----------------------------------------------------------------------
--- Auction house (modern C_AuctionHouse and the classic PostAuction path)
+-- Auction house
 ----------------------------------------------------------------------
-local function AfterAuctionPost(itemID)
-  if not itemID or not ListedForSale(itemID) then return end
-  local before = Inv:BagCount(itemID)
-  C_Timer.After(2, function()
-    if Inv:BagCount(itemID) < before or before == 0 then Inv:AutoCancel(itemID, "auction") end
-  end)
-end
-
-local function ItemIDFromLocation(loc)
-  if loc and C_Item and C_Item.DoesItemExist and C_Item.DoesItemExist(loc) then
-    return C_Item.GetItemID(loc)
-  end
-end
-
-local classicSellItem
-local function HookAuctionHouse()
-  -- Post-hooks run right after the request is sent, while the item is still
-  -- in the bag, so the location is still readable here.
-  if C_AuctionHouse then
-    for _, fn in ipairs({ "PostItem", "PostCommodity" }) do
-      if C_AuctionHouse[fn] then
-        hooksecurefunc(C_AuctionHouse, fn, function(loc) AfterAuctionPost(ItemIDFromLocation(loc) or Inv.lastAuctionItem) end)
-      end
-    end
-  end
-  if PostAuction then
-    hooksecurefunc("PostAuction", function() AfterAuctionPost(classicSellItem or Inv.lastAuctionItem) end)
-  end
-end
-
 -- Bag slot locks: when you place a bag item into an auction house sell slot
 -- the client locks that bag slot. That's our cue to warn before posting.
 local function OnItemLock(bag, slot)
@@ -226,44 +262,19 @@ local function OnItemLock(bag, slot)
   local info = C_Container and C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
   if info and info.isLocked and info.itemID then
     Inv:Warn("auction", info.itemID)
-    Inv.lastAuctionItem = info.itemID
   end
 end
 
 ----------------------------------------------------------------------
 -- Vendor
 ----------------------------------------------------------------------
-local function SnapshotMerchant()
-  wipe(merchantSnapshot)
-  for itemID in pairs(ListedItemIDs()) do merchantSnapshot[itemID] = Inv:BagCount(itemID) end
-end
-
-local function NewestBuybackItemID()
-  if not (GetNumBuybackItems and GetBuybackItemLink) then return nil end
-  local n = GetNumBuybackItems()
-  local link = n and n > 0 and GetBuybackItemLink(n)
-  return link and tonumber(link:match("item:(%d+)"))
-end
-
-local function CheckMerchantSales()
-  if not ctx.merchant then return end
-  local newest = NewestBuybackItemID()
-  for itemID, before in pairs(merchantSnapshot) do
-    local now = Inv:BagCount(itemID)
-    if now < before and (newest == nil or newest == itemID) then
-      Inv:AutoCancel(itemID, "merchant")
-    end
-  end
-  SnapshotMerchant()
-end
-
 local function MerchantBanner()
   local n = 0
   for itemID in pairs(ListedItemIDs()) do
     if Inv:BagCount(itemID) > 0 then n = n + 1 end
   end
   if n > 0 then
-    BM:Print(string.format("%d of the items in your bags %s listed on the Black Market. Selling them to this vendor cancels their listings.",
+    BM:Print(string.format("%d of the items in your bags %s listed on the Black Market. Selling them to this vendor lowers the listed quantity.",
       n, n == 1 and "is" or "are"))
   end
 end
@@ -277,7 +288,7 @@ local function AddTooltipLines(tooltip, itemID)
   if not l then return end
   tooltip:AddLine(string.format("Black Market: listed x%d at %s each", l.count, U.MoneyPlain(l.price)), 0.6, 0.4, 1)
   if ctx.merchant or ctx.mail or ctx.trade or ctx.auction then
-    tooltip:AddLine("Selling, mailing, trading or auctioning this cancels the listing.", 1, 0.5, 0.2, true)
+    tooltip:AddLine("Selling, mailing, trading or auctioning this lowers the listed quantity.", 1, 0.5, 0.2, true)
   end
 end
 
@@ -298,6 +309,11 @@ end
 -- Wiring
 ----------------------------------------------------------------------
 local function Open(name) ctx[name] = true end
+-- Bags update a moment after a trade or mail goes through, sometimes after
+-- the window has closed, so remember what just happened for a few seconds.
+local function Remember(context, partner)
+  recent.context, recent.partner, recent.untilTime = context, partner, GetTime() + 5
+end
 local function Close(name)
   ctx[name] = false
   for k in pairs(warned) do
@@ -307,59 +323,43 @@ end
 
 function Inv:Init()
   HookTooltips()
+  for itemID in pairs(ListedItemIDs()) do lastHeld[itemID] = self:HeldCount(itemID) end
 
-  BM:RegisterEvent("BANKFRAME_OPENED", function() Open("bank") Inv:SnapshotBank() end)
+  -- Start tracking an item as soon as we list it.
+  BM:On("LISTING_CHANGED", function(l)
+    if l.seller == BM:Me() and l.side == "S" and not l.deleted and lastHeld[l.itemID] == nil then
+      lastHeld[l.itemID] = Inv:HeldCount(l.itemID)
+    end
+  end)
+
+  BM:RegisterEvent("BANKFRAME_OPENED", function() Open("bank") Inv:SnapshotBank() Inv:ReconcileAll() end)
   BM:RegisterEvent("BANKFRAME_CLOSED", function() Inv:SnapshotBank() ctx.bank = false end)
-  BM:RegisterEvent("PLAYERBANKSLOTS_CHANGED", function() Inv:SnapshotBank() end)
+  BM:RegisterEvent("PLAYERBANKSLOTS_CHANGED", function() Inv:SnapshotBank() Inv:ReconcileAll() end)
   BM:RegisterEvent("BAG_UPDATE_DELAYED", function()
     Inv:SnapshotBank()
-    CheckMerchantSales()
+    Inv:ReconcileAll()
     BM:Fire("INVENTORY_CHANGED")
   end)
 
-  BM:RegisterEvent("MERCHANT_SHOW", function() Open("merchant") SnapshotMerchant() MerchantBanner() end)
+  BM:RegisterEvent("MERCHANT_SHOW", function() Open("merchant") MerchantBanner() end)
   BM:RegisterEvent("MERCHANT_CLOSED", function() Close("merchant") end)
 
   BM:RegisterEvent("MAIL_SHOW", function() Open("mail") end)
-  BM:RegisterEvent("MAIL_CLOSED", function() Close("mail") wipe(mailItems) end)
+  BM:RegisterEvent("MAIL_CLOSED", function() Close("mail") end)
   BM:RegisterEvent("MAIL_SEND_INFO_UPDATE", ScanMail)
-  if SendMail then hooksecurefunc("SendMail", OnSendMail) end
-  if C_Mail and C_Mail.SendMail then hooksecurefunc(C_Mail, "SendMail", OnSendMail) end
-  BM:RegisterEvent("MAIL_SEND_SUCCESS", function()
-    local sent = mailSending or {}
-    mailSending = nil
-    local done = {}
-    for _, id in ipairs(sent) do
-      if not done[id] then done[id] = true Inv:AutoCancel(id, "mail") end
-    end
-  end)
-  BM:RegisterEvent("MAIL_FAILED", function() mailSending = nil end)
+  BM:RegisterEvent("MAIL_SEND_SUCCESS", function() Remember("mail") end)
 
   BM:RegisterEvent("TRADE_SHOW", function()
     Open("trade")
-    wipe(tradeItems)
     tradePartner = BM.NormalizeName(UnitName("NPC"))
   end)
   BM:RegisterEvent("TRADE_CLOSED", function() Close("trade") end)
   BM:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED", function(_, slot) if slot then ScanTradeSlot(slot) end end)
   BM:RegisterEvent("UI_INFO_MESSAGE", function(_, _, msg)
-    if msg and ERR_TRADE_COMPLETE and msg == ERR_TRADE_COMPLETE then
-      local done = {}
-      for _, id in pairs(tradeItems) do
-        if not done[id] then done[id] = true Inv:AutoCancel(id, "trade") end
-      end
-      wipe(tradeItems)
-    end
+    if msg and ERR_TRADE_COMPLETE and msg == ERR_TRADE_COMPLETE then Remember("trade", tradePartner) end
   end)
 
   BM:RegisterEvent("AUCTION_HOUSE_SHOW", function() Open("auction") end)
   BM:RegisterEvent("AUCTION_HOUSE_CLOSED", function() Close("auction") end)
   BM:RegisterEvent("ITEM_LOCK_CHANGED", function(_, bag, slot) OnItemLock(bag, slot) end)
-  BM:RegisterEvent("NEW_AUCTION_UPDATE", function()
-    if not GetAuctionSellItemInfo then return end
-    local itemID = select(10, GetAuctionSellItemInfo())
-    classicSellItem = itemID
-    if itemID then Inv:Warn("auction", itemID) end
-  end)
-  HookAuctionHouse()
 end

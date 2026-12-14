@@ -58,6 +58,7 @@ local Client = {}
 Client.__index = Client
 
 local function noop() end
+BOP_ITEMS = { [19019] = true }
 -- Any method or child of a fake widget is another callable fake, so UI code
 -- like f.TitleText:SetText() runs without a real UI.
 local proxy
@@ -112,6 +113,23 @@ function Client:buildEnv()
   env.GetNumBuybackItems = function() return c.buyback and 1 or 0 end
   env.GetBuybackItemLink = function() return link(c.buyback) end
   env.GetTime = function() return clock end
+  env.GetCursorInfo = function() return c.cursor end
+  -- One bag slot per item type; c.bound[itemID] marks it soulbound.
+  c.bound = c.bound or {}
+  env.C_Container = {
+    GetContainerNumSlots = function(bag)
+      if bag ~= 0 then return 0 end
+      local n = 0 for _ in pairs(c.bags) do n = n + 1 end
+      return n
+    end,
+    GetContainerItemInfo = function(bag, slot)
+      local ids = {}
+      for id, n in pairs(c.bags) do if n > 0 then ids[#ids + 1] = id end end
+      table.sort(ids)
+      local id = ids[slot]
+      return id and { itemID = id, stackCount = c.bags[id], isBound = c.bound[id] == true, isLocked = false }
+    end,
+  }
   env.GetServerTime = function() return SERVER_EPOCH + math.floor(clock) end
   env.time = env.GetServerTime
   env.UnitName = function(unit) if unit == "player" then return c.name end end
@@ -123,8 +141,16 @@ function Client:buildEnv()
   env.Enum = { SendAddonMessageResult = { Success = 0, InvalidPrefix = 1, InvalidMessage = 2,
     AddonMessageThrottle = 3, InvalidChatType = 4, NotInGroup = 5, TargetRequired = 6,
     InvalidChannel = 7, ChannelThrottle = 8, GeneralError = 9 } }
+  -- Fake item data: bindType 1 (BoP) for ids in BOP_ITEMS; class 7 (trade
+  -- goods) subclass 6 (leather) for ids 2300-2399, class 0 otherwise.
   env.C_Item = {
-    GetItemInfo = function(id) return "Item" .. id, "item:" .. id, 1 end,
+    GetItemInfo = function(id)
+      return "Item" .. id, "item:" .. id, 1, 1, 1, "", "", 1, "", 134400, 1, 0, 0, BOP_ITEMS[id] and 1 or 0
+    end,
+    GetItemInfoInstant = function(id)
+      if id >= 2300 and id < 2400 then return id, "Trade Goods", "Leather", "", 134400, 7, 6 end
+      return id, "Consumable", "Consumable", "", 134400, 0, 0
+    end,
     GetItemIconByID = function() return 134400 end,
     RequestLoadItemDataByID = noop,
     GetItemCount = function(id, includeBank)
@@ -388,7 +414,9 @@ T.bankItems[2770] = 0 -- the live API stops reporting the bank away from it
 bank, known = T.BM.Inventory:BankCount(2770)
 check(bank == 4 and known, "bank count remembered from the last bank visit")
 
-print("10. Auto-cancel and warnings")
+print("10. Listings shrink to what you still hold")
+local function own(n) return T.BM.Store:GetSeller(T.name).listings[n] end
+-- T holds 6 in bags + 4 in the bank and listed 10 of item 2770.
 T.mailSlots[1] = 2770
 T:fire("MAIL_SHOW")
 T:fire("MAIL_SEND_INFO_UPDATE")
@@ -398,24 +426,50 @@ T:fire("MAIL_SEND_INFO_UPDATE")
 check(#W == 1, "warning shown once per item per mailbox visit")
 T.env.SendMail("Someone", "hi", "")
 T:fire("MAIL_SEND_SUCCESS")
-check(T.BM.Store:GetSeller(T.name).listings[tl.n].deleted, "mail sent cancels the listing")
+T.bags[2770] = 2
+T:fire("BAG_UPDATE_DELAYED")
+local hs = T.env.BlackMarketDB.history
+check(own(tl.n).count == 6 and not own(tl.n).deleted, "mailing 4 of 10 leaves the listing at 6 (2 bags + 4 bank)")
+check(hs[#hs].count == 4 and hs[#hs].reason == "mailed", "the mailed part is recorded in history")
 T:fire("MAIL_CLOSED")
 advance(10)
-check(V.BM.Store:GetSeller(T.name).listings[tl.n].deleted, "the cancellation reaches other players")
+check(V.BM.Store:GetSeller(T.name).listings[tl.n].count == 6, "the new quantity reaches other players")
+
+T.bags[2774] = 105
+local lt = T:post(2774, 105, 50)
+T.bags[2774] = 79
+T:fire("BAG_UPDATE_DELAYED")
+check(own(lt.n).count == 79, "using 26 of 105 listed leaves 79 available")
+check(hs[#hs].reason == "used or destroyed", "with no window open the reason is 'used or destroyed'")
+T.cursor = "item"
+T.bags[2774] = 40 -- half a stack picked up on the cursor
+T:fire("BAG_UPDATE_DELAYED")
+check(own(lt.n).count == 79, "a stack split onto the cursor doesn't shrink the listing")
+T.cursor = nil
+T.bags[2774] = 79
+T:fire("BAG_UPDATE_DELAYED")
+check(own(lt.n).count == 79, "putting the split back changes nothing")
+
+T.bags[2775] = 200
+local big = T:post(2775, 100, 50)
+T.bags[2775] = 150
+T:fire("BAG_UPDATE_DELAYED")
+check(own(big.n).count == 100, "losing items you didn't list leaves the listing alone")
 
 local wtb = T.BM.Store:Post(2771, 5, 100, "B")
-T.mailSlots[1] = 2771
-T:fire("MAIL_SHOW") T:fire("MAIL_SEND_INFO_UPDATE") T.env.SendMail("x", "y", "") T:fire("MAIL_SEND_SUCCESS") T:fire("MAIL_CLOSED")
-check(not T.BM.Store:GetSeller(T.name).listings[wtb.n].deleted, "wanted listings are not cancelled by mailing that item")
+T.bags[2771] = 3
+T:fire("BAG_UPDATE_DELAYED")
+T.bags[2771] = 0
+T:fire("BAG_UPDATE_DELAYED")
+check(own(wtb.n).count == 5 and not own(wtb.n).deleted, "requests are not touched by inventory changes")
 
 T.bags[2772] = 5
 local vend = T:post(2772, 5, 100)
 T:fire("MERCHANT_SHOW")
 T.bags[2772] = 0
-T.buyback = 2772
 T:fire("BAG_UPDATE_DELAYED")
 T:fire("MERCHANT_CLOSED")
-check(T.BM.Store:GetSeller(T.name).listings[vend.n].deleted, "selling to a vendor cancels the listing")
+check(own(vend.n).deleted and hs[#hs].reason == "vendored", "vendoring all of it removes the listing")
 
 T.bags[2773] = 5
 local tr = T:post(2773, 5, 100)
@@ -427,8 +481,46 @@ T:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
 check(W[#W]:find("marks the listing as sold"), "trading the contacted buyer says it will be marked sold")
 T:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
 T:fire("TRADE_CLOSED")
-local h = T.env.BlackMarketDB.history
-check(T.BM.Store:GetSeller(T.name).listings[tr.n].deleted and h[#h].reason == "sold", "completed trade with the buyer marks it sold")
+T.bags[2773] = 2
+T:fire("BAG_UPDATE_DELAYED")
+check(own(tr.n).count == 2 and hs[#hs].reason == "sold" and hs[#hs].count == 3, "trading 3 to the buyer records a sale of 3, 2 left listed")
+T:fire("TRADE_SHOW")
+T:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
+T:fire("TRADE_CLOSED")
+T.bags[2773] = 0
+T:fire("BAG_UPDATE_DELAYED")
+check(own(tr.n).deleted and hs[#hs].reason == "sold", "trading the rest marks it sold")
+
+print("10b. Untradeable items, cancel and categories")
+local Inv = T.BM.Inventory
+check(Inv:CannotListReason(19019, "S") == "Bind on Pickup", "Bind on Pickup items can't be listed for sale")
+check(Inv:CannotListReason(19019, "B") == "Bind on Pickup", "or requested")
+T.bags[2776] = 1
+T.bound[2776] = true
+check(Inv:CannotListReason(2776, "S") == "soulbound", "a soulbound copy can't be listed for sale")
+check(Inv:CannotListReason(2776, "B") == nil, "but the item can still be requested")
+check(Inv:CannotListReason(2300, "S") == nil, "ordinary items can be listed")
+S:post(19019, 1, 100) -- an older client could still send one
+advance(10)
+local seenBop = false
+for _, l in ipairs(V.BM.Store:Query({})) do if l.itemID == 19019 then seenBop = true end end
+check(not seenBop, "Bind on Pickup listings from other clients are hidden")
+
+local rq = S.BM.Store:Post(2771, 2, 100, "B")
+advance(10)
+S.BM.Store:Remove(rq.n, "cancelled")
+advance(10)
+check(V.BM.Store:GetSeller(S.name).listings[rq.n].deleted, "cancelling a request takes it down for everyone")
+
+S:post(2318, 20, 10)  -- leather
+S.BM.Store:Post(2319, 5, 10, "B") -- leather request
+advance(10)
+local leather = V.BM.Store:Query({ side = "S", classID = 7, subclassID = 6 })
+local allLeather = true
+for _, l in ipairs(leather) do if l.itemID < 2300 or l.itemID >= 2400 then allLeather = false end end
+check(#leather >= 1 and allLeather, "category filter returns only leather for sale")
+check(#V.BM.Store:Query({ side = "B", classID = 7 }) >= 1, "category filter works on requests too")
+check(#V.BM.Store:Query({ side = "S", classID = 9 }) == 0, "an empty category returns nothing")
 
 print("11. Our name arrives in a different form than UnitName (surnames)")
 local Gw = Client.new("Gwen", { wire = "Gwen Ashby" })

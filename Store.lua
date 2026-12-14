@@ -215,6 +215,27 @@ function Store:Remove(n, reason)
   return l
 end
 
+-- Lower the quantity of one of our listings because some of the items left
+-- (used, vendored, mailed, traded...). The part that left is recorded in the
+-- history like a removal. Reaching zero removes the listing. A sale clears a
+-- pending mark, since that deal is done; anything else keeps it.
+function Store:Shrink(n, newCount, reason)
+  local s = self:GetSeller(BM:Me())
+  local l = s and s.listings[n]
+  if not l or l.deleted or newCount >= l.count then return nil end
+  if newCount < 1 then return self:Remove(n, reason) end
+  local hist = BM.db.history
+  hist[#hist + 1] = { itemID = l.itemID, count = l.count - newCount, price = l.price, side = l.side,
+    reason = reason or "cancelled", time = U.Now() }
+  while #hist > 500 do table.remove(hist, 1) end
+  local _, seq = self:NextSeq()
+  l.seq, l.updated, l.count = seq, U.Now(), newCount
+  if reason == "sold" then l.status, l.pendingUntil = "", 0 end
+  Invalidate()
+  BM:Fire("LISTING_CHANGED", l, false, l.seller)
+  return l
+end
+
 -- Edit (relist) one of our listings. Any field left nil is kept. Editing
 -- clears a pending mark, since the deal it was held for is off.
 function Store:Update(n, count, price, note, side)
@@ -348,7 +369,34 @@ function Store:ItemLabel(l)
   return name
 end
 
--- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade", seller = nil }
+-- Item category (auction house class and subclass), from data the client
+-- has without a server lookup. Returns nil, nil if the client can't say.
+function Store:ItemClass(itemID)
+  local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  if not instant then return nil, nil end
+  local _, _, _, _, _, classID, subclassID = instant(itemID)
+  return classID, subclassID
+end
+
+function Store:MatchesCategory(l, classID, subclassID)
+  if not classID then return true end
+  local c, sc = self:ItemClass(l.itemID)
+  return c == classID and (subclassID == nil or sc == subclassID)
+end
+
+-- Items that can never change hands: Bind on Pickup, quest items and
+-- account-bound items. nil while the client hasn't loaded the item yet.
+-- Enum.ItemBind: 1 on acquire, 4 quest, 7/8 account (2, 3, 9 can be traded).
+local UNTRADEABLE_BIND = { [1] = "Bind on Pickup", [4] = "a quest item", [7] = "account bound", [8] = "account bound" }
+function Store:UntradeableReason(itemID)
+  local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not info then return nil end
+  local bindType = select(14, info(itemID))
+  return bindType and UNTRADEABLE_BIND[bindType]
+end
+
+-- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade", seller = nil,
+--            classID = 7, subclassID = 6 }
 function Store:Query(filter)
   filter = filter or {}
   local text = filter.text and filter.text ~= "" and filter.text:lower() or nil
@@ -358,8 +406,10 @@ function Store:Query(filter)
     if not filter.seller or filter.seller == name then
       for _, l in pairs(s.listings) do
         if not l.deleted and l.kind == kind and (not filter.side or l.side == filter.side) then
-          local ok = true
-          if text then
+          -- Hide items that can't be traded (older clients could post them).
+          local ok = not self:UntradeableReason(l.itemID)
+            and self:MatchesCategory(l, filter.classID, filter.subclassID)
+          if ok and text then
             local itemName = self:ItemName(l.itemID)
             ok = (itemName and itemName:lower():find(text, 1, true))
               or name:lower():find(text, 1, true)
