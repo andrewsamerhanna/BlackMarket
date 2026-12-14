@@ -1,0 +1,428 @@
+-- Black Market: local listing cache (SavedVariables) and merge rules.
+--
+-- Every seller owns a monotonically increasing sequence number (seq). Each
+-- change the seller makes (post, edit, remove, refresh) bumps it and stamps
+-- the touched listing with the new value. A peer holding a seller at seq N
+-- only needs that seller's listings with seq > N, which makes relay sync a
+-- cheap delta. Deletions are kept as tombstones for a while so they spread.
+--
+-- Listing fields (also the wire order, see FIELDS):
+--   seller, n (per-seller id), seq, kind ("trade" now; "craft" in v1.0),
+--   side ("S" sell / "B" buy), itemID, count, price (copper per unit),
+--   created, updated (server time), note, deleted
+-- Unknown trailing fields from newer clients are kept in `extra` and relayed
+-- unchanged, so old clients can carry new listing kinds.
+local _, BM = ...
+local U = BM.Util
+local Store = {}
+BM.Store = Store
+
+Store.FIELDS = { "seller", "n", "seq", "kind", "side", "itemID", "count", "price", "created", "updated", "note", "deleted" }
+Store.KNOWN_KINDS = { trade = true }
+Store.BUCKETS = 16
+
+local MAX_NOTE = 120
+local MAX_COUNT = 100000
+local MAX_PRICE = 99999999999 -- copper
+
+local digestCache
+
+local function DB() return BM.db end
+local function Settings() return BM.db.settings end
+
+local function Invalidate()
+  digestCache = nil
+end
+
+function Store:Init()
+  for name, s in pairs(DB().sellers) do
+    s.listings = s.listings or {}
+    s.seq = s.seq or 0
+    s.lastSeen = s.lastSeen or 0
+    s.purgedBelow = s.purgedBelow or 0
+    for n, l in pairs(s.listings) do
+      l.seller, l.n = name, n
+      l.key = name .. "#" .. n
+    end
+  end
+  Invalidate()
+end
+
+function Store:GetSeller(name, create)
+  local s = DB().sellers[name]
+  if not s and create then
+    s = { seq = 0, lastSeen = 0, purgedBelow = 0, nextN = 1, listings = {} }
+    DB().sellers[name] = s
+  end
+  return s
+end
+
+function Store:SellerSeq(name)
+  local s = DB().sellers[name]
+  return s and s.seq or 0
+end
+
+----------------------------------------------------------------------
+-- Wire conversion
+----------------------------------------------------------------------
+function Store:ToWire(l)
+  local out = {}
+  for i, f in ipairs(self.FIELDS) do out[i] = l[f] end
+  out[#self.FIELDS] = l.deleted and 1 or 0
+  if l.extra then
+    for _, v in ipairs(l.extra) do out[#out + 1] = v end
+  end
+  return out
+end
+
+local function CleanNote(s)
+  s = (s or ""):gsub("|", ""):gsub("[%c]", " ")
+  if #s > MAX_NOTE then s = s:sub(1, MAX_NOTE) end
+  return s
+end
+
+-- fields: array of strings; first is at index `start`. Returns listing or nil.
+function Store:FromWire(fields, start)
+  start = start or 1
+  local l = {}
+  for i, f in ipairs(self.FIELDS) do l[f] = fields[start + i - 1] end
+  l.seller = BM.NormalizeName(l.seller)
+  l.n = U.ToInt(l.n)
+  l.seq = U.ToInt(l.seq)
+  l.itemID = U.ToInt(l.itemID, 0)
+  l.count = U.ToInt(l.count, 0)
+  l.price = U.ToInt(l.price, 0)
+  l.created = U.ToInt(l.created, 0)
+  l.updated = U.ToInt(l.updated, l.created)
+  l.deleted = l.deleted == "1"
+  l.note = CleanNote(l.note)
+  if not l.seller or not l.n or not l.seq or l.n < 1 or l.seq < 1 then return nil end
+  if l.kind == nil or l.kind == "" then return nil end
+  if l.side ~= "S" and l.side ~= "B" then l.side = "S" end
+  if not l.deleted then
+    if l.count < 1 or l.count > MAX_COUNT then return nil end
+    if l.price < 0 or l.price > MAX_PRICE then return nil end
+  end
+  local extraStart = start + #self.FIELDS
+  if fields[extraStart] then
+    l.extra = {}
+    for i = extraStart, #fields do l.extra[#l.extra + 1] = fields[i] end
+  end
+  l.key = l.seller .. "#" .. l.n
+  return l
+end
+
+----------------------------------------------------------------------
+-- Merge
+----------------------------------------------------------------------
+-- Returns true if the cache changed. `sender` is who actually sent it to us.
+function Store:Apply(l, sender)
+  local me = BM:Me()
+  local direct = (sender == l.seller)
+  if l.seller == me and not direct then
+    -- Someone relayed our own listing back. We are the authority; if they
+    -- hold a higher seq than we do (e.g. we lost SavedVariables), Sync bumps us.
+    return false, "own"
+  end
+  local s = self:GetSeller(l.seller, true)
+  local now = U.Now()
+  if direct then s.lastSeen = now end
+  local cur = s.listings[l.n]
+  if cur and cur.seq >= l.seq then
+    if direct and cur.seq == l.seq and not cur.verified then cur.verified = true end
+    return false
+  end
+  if not cur and not l.deleted and l.seller ~= me then
+    local live = 0
+    for _, x in pairs(s.listings) do if not x.deleted then live = live + 1 end end
+    if live >= Settings().maxPerSeller then return false, "cap" end
+  end
+  l.verified = direct
+  s.listings[l.n] = l
+  if l.seq > s.seq then s.seq = l.seq end
+  if (s.nextN or 1) <= l.n then s.nextN = l.n + 1 end
+  if not direct and l.updated > s.lastSeen and l.updated <= now + 300 then
+    s.lastSeen = l.updated
+  end
+  Invalidate()
+  BM:Fire("LISTING_CHANGED", l, cur == nil, sender)
+  return true
+end
+
+-- After a "full" snapshot of a seller, drop listings the snapshot didn't contain.
+function Store:ApplyFull(seller, seq, keep)
+  local s = self:GetSeller(seller)
+  if not s or seller == BM:Me() then return end
+  for n in pairs(s.listings) do
+    if not keep[n] then s.listings[n] = nil end
+  end
+  if seq > s.seq then s.seq = seq end
+  Invalidate()
+  BM:Fire("STORE_PRUNED")
+end
+
+----------------------------------------------------------------------
+-- Owner operations
+----------------------------------------------------------------------
+function Store:NextSeq()
+  local s = self:GetSeller(BM:Me(), true)
+  s.seq = s.seq + 1
+  s.lastSeen = U.Now()
+  return s, s.seq
+end
+
+function Store:Post(itemID, count, price, side, note, kind)
+  local s, seq = self:NextSeq()
+  local n = s.nextN or 1
+  s.nextN = n + 1
+  local now = U.Now()
+  local l = {
+    seller = BM:Me(), n = n, seq = seq, kind = kind or "trade", side = side or "S",
+    itemID = itemID, count = count, price = price, created = now, updated = now,
+    note = CleanNote(note), deleted = false, verified = true,
+  }
+  l.key = l.seller .. "#" .. n
+  s.listings[n] = l
+  s.refreshed = now
+  Invalidate()
+  BM:Fire("LISTING_CHANGED", l, true, l.seller)
+  return l
+end
+
+function Store:Remove(n)
+  local s = self:GetSeller(BM:Me())
+  local l = s and s.listings[n]
+  if not l or l.deleted then return nil end
+  local _, seq = self:NextSeq()
+  l.seq, l.updated, l.deleted, l.note = seq, U.Now(), true, ""
+  Invalidate()
+  BM:Fire("LISTING_CHANGED", l, false, l.seller)
+  return l
+end
+
+function Store:Update(n, count, price, note)
+  local s = self:GetSeller(BM:Me())
+  local l = s and s.listings[n]
+  if not l or l.deleted then return nil end
+  local _, seq = self:NextSeq()
+  l.seq, l.updated = seq, U.Now()
+  if count then l.count = count end
+  if price then l.price = price end
+  if note then l.note = CleanNote(note) end
+  Invalidate()
+  BM:Fire("LISTING_CHANGED", l, false, l.seller)
+  return l
+end
+
+-- Re-stamp our live listings so relays see them as fresh. This is what lets
+-- listings stay up indefinitely while the seller keeps logging in.
+function Store:RefreshOwnListings(force)
+  local s = self:GetSeller(BM:Me())
+  if not s then return false end
+  local now = U.Now()
+  if not force and (now - (s.refreshed or 0)) < Settings().refreshDays * 86400 then return false end
+  local _, seq = self:NextSeq()
+  for _, l in pairs(s.listings) do
+    if not l.deleted then l.seq, l.updated = seq, now end
+  end
+  s.refreshed = now
+  Invalidate()
+  return true
+end
+
+-- A peer holds a higher seq for us than we do; jump past it and re-stamp
+-- everything so our real state wins everywhere.
+function Store:BumpOwnSeqPast(seq)
+  local s = self:GetSeller(BM:Me(), true)
+  if s.seq <= seq then s.seq = seq end
+  -- Listing ids never exceed the seq at the time they were made, so this
+  -- keeps future ids clear of any old ones peers still remember.
+  if (s.nextN or 1) <= seq then s.nextN = seq + 1 end
+  self:RefreshOwnListings(true)
+end
+
+----------------------------------------------------------------------
+-- Queries
+----------------------------------------------------------------------
+function Store:ListingsFor(name)
+  local out = {}
+  local s = name and DB().sellers[name]
+  if not s then return out end
+  for _, l in pairs(s.listings) do
+    if not l.deleted then out[#out + 1] = l end
+  end
+  table.sort(out, function(a, b) return a.updated > b.updated end)
+  return out
+end
+
+-- Listings with seq > have. full=true means "replace what you hold"
+-- because tombstones below `have` may already be purged.
+function Store:Delta(seller, have)
+  local s = DB().sellers[seller]
+  local out = {}
+  if not s then return out, false, 0 end
+  local full = (have or 0) < (s.purgedBelow or 0) or seller == BM:Me()
+  for _, l in pairs(s.listings) do
+    if full or l.seq > have then
+      if not (full and l.deleted) then out[#out + 1] = l end
+    end
+  end
+  table.sort(out, function(a, b) return a.seq < b.seq end)
+  return out, full, s.seq
+end
+
+function Store:ItemName(itemID)
+  local name, _, quality
+  if C_Item and C_Item.GetItemInfo then
+    name, _, quality = C_Item.GetItemInfo(itemID)
+  elseif GetItemInfo then
+    name, _, quality = GetItemInfo(itemID)
+  end
+  if not name and C_Item and C_Item.RequestLoadItemDataByID then
+    C_Item.RequestLoadItemDataByID(itemID)
+  end
+  return name, quality
+end
+
+function Store:ItemIcon(itemID)
+  if C_Item and C_Item.GetItemIconByID then return C_Item.GetItemIconByID(itemID) end
+  if GetItemIcon then return GetItemIcon(itemID) end
+  return 134400 -- question mark
+end
+
+function Store:ItemLabel(l)
+  local name, quality = self:ItemName(l.itemID)
+  if not name then return "item:" .. l.itemID end
+  local color = ITEM_QUALITY_COLORS and quality and ITEM_QUALITY_COLORS[quality]
+  if color and color.hex then return color.hex .. name .. "|r" end
+  return name
+end
+
+-- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade", seller = nil }
+function Store:Query(filter)
+  filter = filter or {}
+  local text = filter.text and filter.text ~= "" and filter.text:lower() or nil
+  local kind = filter.kind or "trade"
+  local out = {}
+  for name, s in pairs(DB().sellers) do
+    if not filter.seller or filter.seller == name then
+      for _, l in pairs(s.listings) do
+        if not l.deleted and l.kind == kind and (not filter.side or l.side == filter.side) then
+          local ok = true
+          if text then
+            local itemName = self:ItemName(l.itemID)
+            ok = (itemName and itemName:lower():find(text, 1, true))
+              or name:lower():find(text, 1, true)
+              or (l.note ~= "" and l.note:lower():find(text, 1, true))
+          end
+          if ok then out[#out + 1] = l end
+        end
+      end
+    end
+  end
+  local sort = filter.sort or "updated"
+  table.sort(out, function(a, b)
+    if sort == "price" and a.price ~= b.price then return a.price < b.price end
+    if a.updated ~= b.updated then return a.updated > b.updated end
+    return a.key < b.key
+  end)
+  return out
+end
+
+function Store:Stats()
+  local st = { sellers = 0, listings = 0, mine = 0 }
+  local me = BM:Me()
+  for name, s in pairs(DB().sellers) do
+    local live = 0
+    for _, l in pairs(s.listings) do if not l.deleted then live = live + 1 end end
+    if live > 0 then st.sellers = st.sellers + 1 end
+    st.listings = st.listings + live
+    if name == me then st.mine = live end
+  end
+  return st
+end
+
+----------------------------------------------------------------------
+-- Digest: 16 bucket hashes over "seller:seq". Two peers with equal digests
+-- hold the same data; differing buckets tell them which sellers to compare.
+----------------------------------------------------------------------
+function Store:BucketOf(name)
+  return U.Hash(name) % self.BUCKETS
+end
+
+function Store:Digest()
+  if digestCache then return digestCache end
+  local parts = {}
+  for b = 0, self.BUCKETS - 1 do parts[b] = {} end
+  for _, name in ipairs(U.SortedKeys(DB().sellers)) do
+    local s = DB().sellers[name]
+    if s.seq > 0 then
+      local b = self:BucketOf(name)
+      table.insert(parts[b], name .. ":" .. s.seq)
+    end
+  end
+  local hex = {}
+  for b = 0, self.BUCKETS - 1 do
+    hex[b + 1] = #parts[b] == 0 and "00000000" or U.HashHex(table.concat(parts[b], ";"))
+  end
+  digestCache = table.concat(hex)
+  return digestCache
+end
+
+function Store:BucketEntries(b)
+  local out = {}
+  for _, name in ipairs(U.SortedKeys(DB().sellers)) do
+    local s = DB().sellers[name]
+    if s.seq > 0 and self:BucketOf(name) == b then
+      out[#out + 1] = { name, s.seq }
+    end
+  end
+  return out
+end
+
+----------------------------------------------------------------------
+-- Housekeeping
+----------------------------------------------------------------------
+function Store:Prune()
+  local now = U.Now()
+  local st = Settings()
+  local me = BM:Me()
+  local sellers = DB().sellers
+  for name, s in pairs(sellers) do
+    if name ~= me and s.lastSeen < now - st.relayDays * 86400 then
+      sellers[name] = nil
+    else
+      for n, l in pairs(s.listings) do
+        if l.deleted and l.updated < now - st.tombstoneDays * 86400 then
+          if l.seq > (s.purgedBelow or 0) then s.purgedBelow = l.seq end
+          s.listings[n] = nil
+        end
+      end
+    end
+  end
+  -- Hard cap: evict the sellers we heard from least recently.
+  local total, order = 0, {}
+  for name, s in pairs(sellers) do
+    for _ in pairs(s.listings) do total = total + 1 end
+    if name ~= me then order[#order + 1] = name end
+  end
+  if total > st.maxTotal then
+    table.sort(order, function(a, b) return sellers[a].lastSeen < sellers[b].lastSeen end)
+    for _, name in ipairs(order) do
+      if total <= st.maxTotal then break end
+      for _ in pairs(sellers[name].listings) do total = total - 1 end
+      sellers[name] = nil
+    end
+  end
+  Invalidate()
+  BM:Fire("STORE_PRUNED")
+end
+
+function Store:WipeOthers()
+  local me = BM:Me()
+  for name in pairs(DB().sellers) do
+    if name ~= me then DB().sellers[name] = nil end
+  end
+  Invalidate()
+  BM:Fire("STORE_PRUNED")
+end
