@@ -87,15 +87,33 @@ local function ItemText(itemID)
   return link or ("item " .. itemID)
 end
 
-StaticPopupDialogs = StaticPopupDialogs or {}
-StaticPopupDialogs.BLACKMARKET_WARN = {
-  text = "%s",
-  button1 = OKAY or "OK",
-  timeout = 0,
-  whileDead = true,
-  hideOnEscape = true,
-  preferredIndex = 3,
-}
+-- Our own warning window. We deliberately don't use StaticPopup: addon
+-- popups there can taint Blizzard's own dialogs (delete item, etc.).
+Inv.warnings = {}
+local warnFrame
+local function ShowWarning(msg)
+  table.insert(Inv.warnings, msg)
+  if not warnFrame then
+    warnFrame = CreateFrame("Frame", "BlackMarketWarning", UIParent, "BasicFrameTemplateWithInset")
+    warnFrame:SetSize(380, 170)
+    warnFrame:SetPoint("TOP", 0, -180)
+    warnFrame:SetFrameStrata("DIALOG")
+    warnFrame:EnableMouse(true)
+    if warnFrame.TitleText then warnFrame.TitleText:SetText("Black Market") end
+    warnFrame.text = warnFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    warnFrame.text:SetPoint("TOPLEFT", 18, -36)
+    warnFrame.text:SetPoint("TOPRIGHT", -18, -36)
+    warnFrame.text:SetJustifyH("CENTER")
+    local ok = CreateFrame("Button", nil, warnFrame, "UIPanelButtonTemplate")
+    ok:SetSize(100, 22)
+    ok:SetPoint("BOTTOM", 0, 14)
+    ok:SetText(OKAY or "OK")
+    ok:SetScript("OnClick", function() warnFrame:Hide() end)
+    tinsert(UISpecialFrames, "BlackMarketWarning")
+  end
+  warnFrame.text:SetText(msg)
+  warnFrame:Show()
+end
 
 function Inv:Warn(context, itemID)
   local l = ListedForSale(itemID)
@@ -107,14 +125,14 @@ function Inv:Warn(context, itemID)
   local msg
   if context == "trade" and tradePartner and BM.db.contacts[tradePartner]
     and BM.db.contacts[tradePartner].key == l.key then
-    msg = string.format("Black Market\n\n%s is listed for %s.\nCompleting this trade marks the listing as sold.",
+    msg = string.format("%s is listed for %s.\n\nCompleting this trade marks the listing as sold.",
       ItemText(itemID), tradePartner)
   else
-    msg = string.format("Black Market\n\n%s is listed on the Black Market (x%d at %s each).\n\nIf you %s it, the listing will be cancelled.",
+    msg = string.format("%s is listed on the Black Market (x%d at %s each).\n\nIf you %s it, the listing will be cancelled.",
       ItemText(itemID), l.count, U.MoneyPlain(l.price), words[1])
   end
-  if StaticPopup_Show then StaticPopup_Show("BLACKMARKET_WARN", msg) end
-  BM:Print((msg:gsub("^Black Market\n\n", ""):gsub("\n+", " ")))
+  ShowWarning(msg)
+  BM:Print((msg:gsub("\n+", " ")))
 end
 
 function Inv:AutoCancel(itemID, context)

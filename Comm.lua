@@ -269,13 +269,26 @@ end
 ----------------------------------------------------------------------
 -- Channel join and probe
 ----------------------------------------------------------------------
-local function HideChannelFromChat(name)
-  local remove = ChatFrame_RemoveChannel or (ChatFrameUtil and ChatFrameUtil.RemoveChannel)
-  if not remove then return end
-  for i = 1, (NUM_CHAT_WINDOWS or 10) do
-    local f = _G["ChatFrame" .. i]
-    if f then pcall(remove, f, name) end
+-- Addon messages never show in chat, so the only visible trace of the sync
+-- channel is its join/leave notices. Filter those out. We don't touch the
+-- chat frames themselves: calling Blizzard's chat functions from addon code
+-- can taint them.
+local filterAdded = false
+local function HideChannelFromChat()
+  if filterAdded then return end
+  local add = ChatFrame_AddMessageEventFilter or (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter)
+  if not add then return end
+  filterAdded = true
+  local function filter(_, _, ...)
+    local base = select(9, ...)
+    local name = select(4, ...)
+    for _, ours in ipairs(channelCandidates) do
+      if base == ours or (type(name) == "string" and name:find(ours, 1, true)) then return true end
+    end
+    return false
   end
+  add("CHAT_MSG_CHANNEL_NOTICE", filter)
+  add("CHAT_MSG_CHANNEL_NOTICE_USER", filter)
 end
 
 function Comm:Probe()
@@ -308,12 +321,12 @@ function Comm:TryJoin(i)
   end
   self.channelName = name
   self.channelState = "joining"
+  HideChannelFromChat()
   if GetChannelName(name) == 0 then
     JoinTemporaryChannel(name)
   end
   C_Timer.After(3, function()
     if GetChannelName(name) > 0 then
-      HideChannelFromChat(name)
       Comm:Probe()
     else
       Comm:TryJoin(i + 1) -- full, banned or passworded: try the next name

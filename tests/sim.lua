@@ -58,9 +58,12 @@ local Client = {}
 Client.__index = Client
 
 local function noop() end
+-- Any method or child of a fake widget is another callable fake, so UI code
+-- like f.TitleText:SetText() runs without a real UI.
+local proxy
+proxy = setmetatable({}, { __call = function() return proxy end, __index = function() return proxy end })
 local function widget()
-  local w = {}
-  return setmetatable(w, { __index = function() return noop end })
+  return setmetatable({}, { __index = function() return proxy end })
 end
 
 function Client.new(name, opts)
@@ -90,9 +93,9 @@ function Client:buildEnv()
   env.geterrorhandler = function() return function(e) error(e, 2) end end
   env.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
   env.date = os.date
+  env.C_EventUtils = { IsEventValid = function(e) return e ~= "NEW_AUCTION_UPDATE" end } -- like Forever
   env.ERR_TRADE_COMPLETE = "Trade complete."
   env.OKAY = "Okay"
-  env.StaticPopup_Show = function(_, text) c.popups = c.popups or {} table.insert(c.popups, text) end
   -- Real post-hooks, so the addon's hooks on SendMail etc. run in the sim.
   env.hooksecurefunc = function(a, b, cfn)
     local tbl, name, fn = env, a, b
@@ -388,9 +391,10 @@ print("10. Auto-cancel and warnings")
 T.mailSlots[1] = 2770
 T:fire("MAIL_SHOW")
 T:fire("MAIL_SEND_INFO_UPDATE")
-check(T.popups and #T.popups == 1 and T.popups[1]:find("mail it"), "warning shown when a listed item is attached to mail")
+local W = T.BM.Inventory.warnings
+check(#W == 1 and W[1]:find("mail it"), "warning shown when a listed item is attached to mail")
 T:fire("MAIL_SEND_INFO_UPDATE")
-check(#T.popups == 1, "warning shown once per item per mailbox visit")
+check(#W == 1, "warning shown once per item per mailbox visit")
 T.env.SendMail("Someone", "hi", "")
 T:fire("MAIL_SEND_SUCCESS")
 check(T.BM.Store:GetSeller(T.name).listings[tl.n].deleted, "mail sent cancels the listing")
@@ -419,7 +423,7 @@ T.env.BlackMarketDB.contacts.Buyer = { key = tr.key, time = 0 }
 T:fire("TRADE_SHOW")
 T.tradeSlots[1] = 2773
 T:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
-check(T.popups[#T.popups]:find("marks the listing as sold"), "trading the contacted buyer says it will be marked sold")
+check(W[#W]:find("marks the listing as sold"), "trading the contacted buyer says it will be marked sold")
 T:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
 T:fire("TRADE_CLOSED")
 local h = T.env.BlackMarketDB.history

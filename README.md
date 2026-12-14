@@ -73,8 +73,9 @@ Slash commands: `/bm status`, `/bm sync`, `/bm channel on|off`, `/bm wipe`,
 
 WoW addons can't reach the internet, so clients share listings with each other.
 
-- Every client joins a hidden channel, `BlackMarketA` or `BlackMarketH` by faction,
-  and removes it from all chat tabs. If that name is full or locked, it tries
+- Every client joins a sync channel, `BlackMarketA` or `BlackMarketH` by faction.
+  Addon messages never appear in chat, and the addon filters out the channel's
+  join and leave notices. If that name is full or locked, it tries
   `...2` and `...3`.
 - When you post or remove, your client sends that one listing on the channel.
 - Each seller has a version counter. Every few minutes a client sends a 128-character

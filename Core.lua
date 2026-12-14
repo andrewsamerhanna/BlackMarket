@@ -95,10 +95,19 @@ local frame = CreateFrame("Frame")
 BM.eventFrame = frame
 local handlers = {}
 
+-- Events differ between game flavours (WoW Forever has no classic auction
+-- house events, for example). Unknown events are skipped instead of erroring.
+-- Returns true if the event was registered.
 function BM:RegisterEvent(event, fn)
-  handlers[event] = handlers[event] or {}
+  if C_EventUtils and C_EventUtils.IsEventValid and not C_EventUtils.IsEventValid(event) then
+    return false
+  end
+  if not handlers[event] then
+    if not pcall(frame.RegisterEvent, frame, event) then return false end
+    handlers[event] = {}
+  end
   table.insert(handlers[event], fn)
-  frame:RegisterEvent(event)
+  return true
 end
 
 frame:SetScript("OnEvent", function(_, event, ...)
@@ -112,6 +121,16 @@ BM:RegisterEvent("ADDON_LOADED", function(_, name)
   InitDB()
   BM.Store:Init()
 end)
+
+-- If the game ever blocks something we did, say exactly which function, so
+-- it can be fixed. (Blizzard's own message doesn't name it.)
+for _, ev in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+  BM:RegisterEvent(ev, function(event, addon, func)
+    if addon == ADDON then
+      BM:Print(string.format("|cffff4040%s|r: the game blocked %s. Please send this line to the developer.", event, tostring(func)))
+    end
+  end)
+end
 
 BM:RegisterEvent("PLAYER_LOGIN", function()
   BM.me = nil
