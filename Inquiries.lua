@@ -44,6 +44,15 @@ function Inq:MatchListing(msg)
       return sided[1]
     end
   end
+  -- Enchant requests have no item: match the enchant's spell link.
+  for _, pattern in ipairs({ "spell:(%d+)", "enchant:(%d+)" }) do
+    for id in msg:gmatch(pattern) do
+      id = tonumber(id)
+      for _, l in ipairs(BM.Store:ListingsFor(BM:Me())) do
+        if l.itemID == 0 and BM.Store:RecipeSpell(l) == id then return l end
+      end
+    end
+  end
   return nil
 end
 

@@ -40,6 +40,7 @@ function Del:Track(l)
     all[l.key] = d
   end
   d.itemID, d.count, d.price, d.side = l.itemID, l.count, l.price, l.side
+  d.kind, d.extra = l.kind, l.extra -- craft requests: the recipe, for labels after the listing is gone
   d.lastMsg = now
   d.done = nil
   Changed()

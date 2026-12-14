@@ -43,7 +43,7 @@ local function DealPrice(x)
 end
 
 local function ItemName(itemID)
-  local name = BM.Store:ItemName(itemID)
+  local name = itemID ~= 0 and BM.Store:ItemName(itemID)
   return name or ("item " .. itemID)
 end
 

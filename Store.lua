@@ -18,6 +18,8 @@
 -- extra[1] is the trade option (0.9.1): on sales "D" direct trade only or
 -- "M" direct or mail delivery; on requests "P" requester provides mats or
 -- "N" mats not provided. Empty on listings from older clients.
+-- extra[2] (1.0) on kind "craft" listings is the recipe's spell id; their
+-- itemID is the crafted item, or 0 for an enchant (see Recipes.lua).
 local _, BM = ...
 local U = BM.Util
 local Store = {}
@@ -25,7 +27,7 @@ BM.Store = Store
 
 Store.FIELDS = { "seller", "n", "seq", "kind", "side", "itemID", "count", "price", "created", "updated", "note", "deleted", "status", "pendingUntil" }
 Store.PENDING_SECONDS = 24 * 3600
-Store.KNOWN_KINDS = { trade = true }
+Store.KNOWN_KINDS = { trade = true, craft = true }
 Store.BUCKETS = 16
 
 local MAX_NOTE = 120
@@ -209,7 +211,8 @@ local function SetOption(l, opt)
   l.extra[1] = opt
 end
 
-function Store:Post(itemID, count, price, side, note, kind, opt)
+-- spell: the recipe for a craft request (kind "craft").
+function Store:Post(itemID, count, price, side, note, kind, opt, spell)
   local s, seq = self:NextSeq()
   local n = s.nextN or 1
   s.nextN = n + 1
@@ -221,6 +224,11 @@ function Store:Post(itemID, count, price, side, note, kind, opt)
   }
   l.key = l.seller .. "#" .. n
   SetOption(l, opt)
+  if spell then
+    l.extra = l.extra or {}
+    l.extra[1] = l.extra[1] or ""
+    l.extra[2] = tostring(spell)
+  end
   s.listings[n] = l
   s.refreshed = now
   Invalidate()
@@ -387,6 +395,34 @@ function Store:ItemName(itemID)
   return name, quality
 end
 
+-- The recipe a craft request is for (spell id), or nil.
+function Store:RecipeSpell(l)
+  if l.kind ~= "craft" then return nil end
+  return tonumber(l.extra and l.extra[2])
+end
+
+function Store:Recipe(l)
+  return BM.Recipes and BM.Recipes:Get(self:RecipeSpell(l))
+end
+
+-- Icon for a listing: the item's, or the enchant's for an enchant request.
+function Store:ListingIcon(l)
+  local r = l.itemID == 0 and self:Recipe(l)
+  if r then return BM.Recipes:Icon(r) end
+  if l.itemID == 0 then return 134400 end
+  return self:ItemIcon(l.itemID)
+end
+
+-- Plain name for searching: the item's, or the recipe's.
+function Store:ListingName(l)
+  if l.itemID ~= 0 then
+    local name = self:ItemName(l.itemID)
+    if name then return name end
+  end
+  local r = self:Recipe(l)
+  return r and r.name
+end
+
 function Store:ItemIcon(itemID)
   if C_Item and C_Item.GetItemIconByID then return C_Item.GetItemIconByID(itemID) end
   if GetItemIcon then return GetItemIcon(itemID) end
@@ -394,6 +430,10 @@ function Store:ItemIcon(itemID)
 end
 
 function Store:ItemLabel(l)
+  if l.itemID == 0 then
+    local r = self:Recipe(l)
+    return r and BM.Recipes:Label(r) or "unknown recipe"
+  end
   local name, quality = self:ItemName(l.itemID)
   if not name then return "item:" .. l.itemID end
   local color = ITEM_QUALITY_COLORS and quality and ITEM_QUALITY_COLORS[quality]
@@ -417,6 +457,7 @@ end
 -- hasn't loaded yet are left out until they load.
 function Store:MatchesItemFilter(l, filter)
   if not (filter.minLevel or filter.maxLevel or filter.quality) then return true end
+  if l.itemID == 0 then return true end -- enchants have no item
   local level, quality = self:ItemLevelQuality(l.itemID)
   if not level then return false end
   if filter.minLevel and level < filter.minLevel then return false end
@@ -436,7 +477,7 @@ function Store:UntradeableReason(itemID)
   return bindType and UNTRADEABLE_BIND[bindType]
 end
 
--- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade", seller = nil,
+-- filter = { text = "leather", side = "S" | "B" | nil, kind = "trade" | "craft", seller = nil,
 --            category = node from BM.Categories, minLevel, maxLevel, quality }
 function Store:Query(filter)
   filter = filter or {}
@@ -448,11 +489,11 @@ function Store:Query(filter)
       for _, l in pairs(s.listings) do
         if not l.deleted and l.kind == kind and (not filter.side or l.side == filter.side) then
           -- Hide items that can't be traded (older clients could post them).
-          local ok = not self:UntradeableReason(l.itemID)
+          local ok = (l.itemID == 0 or not self:UntradeableReason(l.itemID))
             and BM.Categories:Matches(filter.category, l.itemID)
             and self:MatchesItemFilter(l, filter)
           if ok and text then
-            local itemName = self:ItemName(l.itemID)
+            local itemName = self:ListingName(l)
             ok = (itemName and itemName:lower():find(text, 1, true))
               or name:lower():find(text, 1, true)
               or (l.note ~= "" and l.note:lower():find(text, 1, true))
