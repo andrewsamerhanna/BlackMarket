@@ -1024,23 +1024,26 @@ end
 
 ----------------------------------------------------------------------
 -- Seller / Buyer switch shared by My Listings and Negotiations.
--- As Seller: your sales, and other players' requests you answered.
--- As Buyer: your requests, and other players' sales you contacted.
+-- Seller side: your sales, and other players' requests you answered.
+-- Buyer side: your requests, and other players' sales you contacted.
+-- Labels differ per tab: My Listings says Selling / Requests,
+-- Negotiations says As Seller / As Buyer.
 ----------------------------------------------------------------------
-local function RoleSwitch(parent, key)
+local function RoleSwitch(parent, key, sellerText, buyerText)
+  sellerText, buyerText = sellerText or "As Seller", buyerText or "As Buyer"
   local f = CreateFrame("Frame", nil, parent)
   f:SetSize(250, 22)
-  f.seller = Button(f, "As Seller", 122, 22)
+  f.seller = Button(f, sellerText, 122, 22)
   f.seller:SetPoint("LEFT", 0, 0)
-  f.buyer = Button(f, "As Buyer", 122, 22)
+  f.buyer = Button(f, buyerText, 122, 22)
   f.buyer:SetPoint("LEFT", f.seller, "RIGHT", 4, 0)
   f.seller:SetScript("OnClick", function() state[key] = "seller" UI:Refresh() end)
   f.buyer:SetScript("OnClick", function() state[key] = "buyer" UI:Refresh() end)
   -- Disabled button = the view you're on. Counts flag deals waiting for you.
   function f:Set(role, sellerWaiting, buyerWaiting)
     local function label(text, n) return n and n > 0 and (text .. " |cffffd000(" .. n .. "!)|r") or text end
-    self.seller:SetText(label("As Seller", sellerWaiting))
-    self.buyer:SetText(label("As Buyer", buyerWaiting))
+    self.seller:SetText(label(sellerText, sellerWaiting))
+    self.buyer:SetText(label(buyerText, buyerWaiting))
     self.seller:SetEnabled(role ~= "seller")
     self.buyer:SetEnabled(role ~= "buyer")
   end
@@ -1079,7 +1082,7 @@ local function BuildMine(parent)
   p.title:SetPoint("TOPLEFT", 14, -8)
   p.title:SetWidth(640)
   p.title:SetJustifyH("LEFT")
-  p.role = RoleSwitch(p, "mineRole")
+  p.role = RoleSwitch(p, "mineRole", "Selling", "Requests")
   p.role:SetPoint("TOPRIGHT", -14, -6)
 
   local list = CreateFrame("Frame", nil, p)
@@ -1552,7 +1555,7 @@ function UI:Refresh()
     panels.negotiations:Fill()
   elseif state.tab == "mine" then
     local p = panels.mine
-    -- As Seller: your sales. As Buyer: your requests.
+    -- Selling: your sales. Requests: your requests.
     local side = state.mineRole == "seller" and "S" or "B"
     local list = {}
     for _, l in ipairs(BM.Store:ListingsFor(BM:Me())) do
