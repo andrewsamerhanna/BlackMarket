@@ -17,5 +17,6 @@ Sync (gossip protocol), Inventory (bag/bank counts, warnings, shrinking listings
 - Andrew tests in game; you can't. When something needs an in-game check, stop and
   say exactly what to do and what to report back.
 - Run `lua5.1 tests/sim.lua` after any change to Util, Store, Comm, Sync or Inventory.
+- `lua5.1 tests/scale.lua [online] [minutes] [cap] [rate]` load-tests sync with hundreds of players on one realm (slow: 200 online takes ~15 min). Run it after changes to Comm or Sync timing.
 - Breaking wire changes bump BM.PROTOCOL. Additive changes go in trailing fields.
 - Small commits with clear messages, one per working step. Don't push.
