@@ -152,7 +152,9 @@ function Store:Apply(l, sender)
   end
   l.verified = direct
   s.listings[l.n] = l
-  if l.seq > s.seq then s.seq = l.seq end
+  -- Only advance on the very next change. A jump means we missed changes,
+  -- so we keep our seq and let Sync pull the gap (or an E confirm it).
+  if l.seq == s.seq + 1 then s.seq = l.seq end
   if (s.nextN or 1) <= l.n then s.nextN = l.n + 1 end
   if not direct and l.updated > s.lastSeen and l.updated <= now + 300 then
     s.lastSeen = l.updated
@@ -172,6 +174,12 @@ function Store:ApplyFull(seller, seq, keep)
   if seq > s.seq then s.seq = seq end
   Invalidate()
   BM:Fire("STORE_PRUNED")
+end
+
+-- A complete delta reply: we now hold everything up to seq.
+function Store:ConfirmSeq(seller, seq)
+  local s = self:GetSeller(seller, true)
+  if seq > s.seq then s.seq = seq Invalidate() end
 end
 
 ----------------------------------------------------------------------

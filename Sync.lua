@@ -180,6 +180,9 @@ handlers.L = function(f, dist, sender)
   end
   batch.time = GetTime()
   BM.Store:Apply(l, sender)
+  if dist == "CHANNEL" or dist == "GUILD" then
+    if l.seq > BM.Store:SellerSeq(l.seller) then SchedulePull(l.seller, sender, l.seq) end
+  end
 end
 
 handlers.E = function(f, dist, sender)
@@ -190,6 +193,9 @@ handlers.E = function(f, dist, sender)
   local batch = incoming[key]
   incoming[key] = nil
   pendingPulls[seller] = nil
+  if not full and batch and batch.count == n and seq > BM.Store:SellerSeq(seller) then
+    BM.Store:ConfirmSeq(seller, seq)
+  end
   if full and seq >= BM.Store:SellerSeq(seller) then
     local got = batch and batch.count or 0
     if got == n then
