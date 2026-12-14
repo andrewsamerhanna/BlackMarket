@@ -5,12 +5,12 @@ hidden addon channel, with whisper and guild fallback. README.md covers design a
 
 ## Roadmap
 - v0.9 beta: direct trades (this code).
-- v1.0: craft requests. Crafters bid a fee. Add as listing kind "craft"; old clients already relay unknown kinds.
+- v1.0: craft requests. Crafters bid a fee. Listing kind "craft", side "B", itemID = crafted item (0 for enchants), extra[2] = recipe spell id. Bids = whisper + Negotiations price offer. Old clients relay but don't show them.
 - v2.0: bot detection (flag sellers posting impossible farm volumes). Subscribe to BM:On("LISTING_CHANGED").
 
 ## Files
 Util (helpers), Core (DB, events, slash), Categories (Browse category tree; matches English subtype names), Store (cache + merge rules), Comm (transport),
-Sync (gossip protocol), Inventory (bag/bank counts, warnings, shrinking listings to what you hold, soulbound checks), AHScan (full auction house scan: lowest buyout per unit, last scanned), Inquiries (who whispered about each own listing, from incoming whispers that link the item), Presence (online/AFK/offline name colours), Deliveries (deals we started with Contact; delivery requests V/W), Negotiations (joins Inquiries and Deliveries into seller/buyer views; price offers O), MailDelivery (mailbox popup that fills the Send Mail form for agreed mail deals), UI (window), Minimap (draggable minimap button).
+Sync (gossip protocol), Inventory (bag/bank counts, warnings, shrinking listings to what you hold, soulbound checks), AHScan (full auction house scan: lowest buyout per unit, last scanned), Inquiries (who whispered about each own listing, from incoming whispers that link the item), Presence (online/AFK/offline name colours), Deliveries (deals we started with Contact; delivery requests V/W), Negotiations (joins Inquiries and Deliveries into seller/buyer views; price offers O), MailDelivery (mailbox popup that fills the Send Mail form for agreed mail deals), RecipeData (generated: every Forever recipe, see tools/build_recipes.lua), Recipes (recipe lookups, profession > slot > recipe tree, mats cost), UI (window), CraftUI (Browse > Requests: recipe browser, post request, bid), Minimap (draggable minimap button).
 
 ## Rules
 - Plain Lua + FrameXML, no libraries, interface 16001.

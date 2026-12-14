@@ -5,8 +5,9 @@ or post what you want to buy. There's no deposit, no auction house cut and no
 listing timer. Buyers find you on the board, whisper you, and you trade face to face
 or by mail.
 
-Version 0.9 beta covers direct trades. Craft requests (1.0) and bot detection (2.0)
-come later, and the data model already leaves room for them.
+Version 0.9 beta covers direct trades. Craft requests (1.0) are in progress: post
+a request for any crafted item or enchant and crafters bid a fee. Bot detection
+(2.0) comes later.
 
 ## Install
 
@@ -25,7 +26,7 @@ compartment menu, if your client has one.
 The window works like the auction house.
 
 - **Browse** shows every listing your client knows about. Search by item, seller or
-  note. Switch between *For Sale* and *Requests*. Pick a category on the left
+  note. Switch between *For Sale* and *Requests* (see *Craft requests* below). Pick a category on the left
   (Weapons > One-Handed > Daggers, Armor > Leather > Chest, Trade Goods > Herb...) to
   narrow the list; a category opens to show its subcategories, with counts. Set a
   required *Level* range, and pick a *Rarity* from its dropdown (exact: *Rare* shows
@@ -55,6 +56,32 @@ The window works like the auction house.
   when the last scan was. The game allows one full scan every 15 minutes (shared with
   other addons' full scans), and a full scan started by another addon, such as
   Auctionator's, is captured too.
+- **Craft requests**: *Browse > Requests* lists every WoW Forever recipe on the left,
+  by profession, then slot or kind, then recipe: *Leatherworking > Waist > Fine
+  Leather Belt*, *Enchanting > Chest > Enchant Chest - Minor Stats*, *Alchemy >
+  Potion > ...*. Each line shows how many open requests it has. The search box
+  filters the recipes too, and *Only recipes with requests* shows just what people
+  want made. Pick a recipe to see its required skill, where the recipe comes from,
+  each material with its auction house price and the total, what the mats cost
+  altogether and what the item itself goes for on the AH (from your last *Scan AH*).
+  To ask for it, set the quantity, the *Fee each*, whether you'll provide the mats
+  or the crafter brings them, an optional note, and click *Post request*. With mats
+  provided the fee starts empty; without, it starts at the item's AH price (or the
+  mats cost). Leave the fee empty to take bids. Items that bind on pickup can't be
+  requested, since they bind to whoever crafts them. Below the recipe are the open
+  requests for it (or for the whole profession or slot you picked).
+
+  Crafters click *Bid* on a request, set their fee and click *Send bid*. That
+  whispers the requester with the item (or enchant) linked and the fee, and puts the
+  fee in front of them as an offer in *Negotiations > As Buyer*, where they *Accept*,
+  *Decline* or *Counter*. The crafter follows it in *Negotiations > As Seller*. Every
+  bid on a request shows under it, so the requester can compare them. Your own
+  requests are in *My Listings > As Buyer*; *Edit* reopens the recipe with your
+  request filled in, and *Filled* takes it down.
+
+  The Post tab is for selling now. Picking *I'm requesting it* there jumps to the
+  item's recipe under Requests, if a profession makes it. Requests made with older
+  versions can still be edited and cancelled from My Listings.
 - **My Listings** has two views. *As Seller* shows what you have for sale, *As Buyer*
   your requests. Each line shows how many of the item are in your bags and bank (red
   when you don't have enough; the bank count is from your last bank visit) and has
@@ -206,6 +233,27 @@ relayed, so older clients can carry 1.0 craft requests.
 - A brand new player who isn't in a guild only syncs through the channel. If the
   channel is refused, they won't see listings until they hear from someone.
 - Trial accounts can't send addon messages, so they can browse but not post.
+
+## Recipe data
+
+`RecipeData.lua` holds every WoW Forever recipe (about 2,460, all 12 professions)
+as one compact line each: recipe spell, crafted item, required skill, where the
+recipe comes from, enchant slot, materials and name. It's generated from
+[LibProfessionDB](https://www.curseforge.com/wow/addons/libprofessiondb)'s Forever
+data, which is built from the Forever client's own game files (build 1.60.1.70938).
+LibProfessionDB is MIT licensed (`licenses/LibProfessionDB-LICENSE.txt`); Black Market
+doesn't load the library, it only ships the generated file. Recipes that were never
+in the game, unnamed placeholders and skill rank spells are left out. Slots come
+from the game itself at run time (the crafted item's equip slot or item type), so
+they match what the client calls them.
+
+To refresh it after a Forever patch, get a newer LibProfessionDB and run:
+
+```
+lua5.1 tools/build_recipes.lua <path to the LibProfessionDB folder> > RecipeData.lua
+```
+
+The script reads the library's data files as text; it doesn't run them.
 
 ## Development
 
