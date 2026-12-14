@@ -10,7 +10,7 @@ hidden addon channel, with whisper and guild fallback. README.md covers design a
 
 ## Files
 Util (helpers), Core (DB, events, slash), Categories (Browse category tree; matches English subtype names), Store (cache + merge rules), Comm (transport),
-Sync (gossip protocol), Inventory (bag/bank counts, warnings, shrinking listings to what you hold, soulbound checks), UI (window), Minimap (draggable minimap button).
+Sync (gossip protocol), Inventory (bag/bank counts, warnings, shrinking listings to what you hold, soulbound checks), AHScan (full auction house scan: lowest buyout per unit, last scanned), UI (window), Minimap (draggable minimap button).
 
 ## Rules
 - Plain Lua + FrameXML, no libraries, interface 16001.

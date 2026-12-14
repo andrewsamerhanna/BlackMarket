@@ -14,5 +14,6 @@ Store.lua
 Comm.lua
 Sync.lua
 Inventory.lua
+AHScan.lua
 UI.lua
 Minimap.lua

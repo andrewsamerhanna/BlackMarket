@@ -41,6 +41,16 @@ The window works like the auction house.
   have and the lowest price on the board. Items that can't be traded (Bind on Pickup,
   quest, account-bound) can't be posted at all, and soulbound items can't be listed
   for sale.
+- **Auction house prices**: open the auction house, then click *Scan AH* at the bottom
+  of the Black Market window (or type `/bm scan`). The game sends every auction at
+  once; about 30 seconds later the addon has the lowest buyout per item for everything
+  listed. From then on the Post tab fills the price with the auction house's lowest
+  price when you pick an item, for sales and requests alike, and shows it beside the
+  price boxes with how long ago the scan ran. If you type your own price it's left
+  alone; *AH price* puts the scanned price back. The status line at the bottom says
+  when the last scan was. The game allows one full scan every 15 minutes (shared with
+  other addons' full scans), and a full scan started by another addon, such as
+  Auctionator's, is captured too.
 - **My Listings** shows what you have up, with how many of each item are in your bags
   and bank (red when you don't have enough). The bank count is from your last bank
   visit. Each listing has four buttons:
@@ -91,6 +101,7 @@ Drag it to move it around the minimap edge; its spot is saved per character.
 | `/bm` (or `/bm show`) | Opens or closes the Black Market window. |
 | `/bm status` | Prints how many listings you have cached, from how many sellers and how many are yours, plus the sync state and how many other Black Market users you've heard from in the last hour. |
 | `/bm sync` | Asks other players for updates right now instead of waiting for the next automatic sync. Use it if the board looks out of date. The *Sync* button at the bottom of the window does the same. |
+| `/bm scan` | Scans the auction house for the lowest price of every item (the auction house must be open). Same as the *Scan AH* button. Allowed once every 15 minutes. |
 | `/bm diag` | Prints sync diagnostics: your name as the addon sees it, the hidden channel's state and probe result, message backoff and queue, trial and guild status, recent peers and the last few messages received. Send this output when reporting a sync problem. |
 | `/bm channel on\|off` | Turns the hidden sync channel on or off. Off means syncing only through your guild and whispers. Takes effect after `/reload`. |
 | `/bm minimap` | Hides or shows the minimap button. |

@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "UI.lua", "Minimap.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "UI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -170,6 +170,23 @@ function Client:buildEnv()
     RequestLoadItemDataByID = noop,
     GetItemCount = function(id, includeBank)
       return (c.bags[id] or 0) + (includeBank and (c.bankItems[id] or 0) or 0)
+    end,
+  }
+  -- Fake full auction house scan: c.ahRows = { { itemID, qty, buyout }, ... }.
+  -- Data "arrives" 20 s after ReplicateItems, like on Forever.
+  c.ahRows, c.ahReady = c.ahRows or {}, false
+  env.C_AuctionHouse = {
+    ReplicateItems = function()
+      c.ahReady = false
+      schedule(clock + 20, function()
+        c.ahReady = true
+        for _ = 1, 3 do c:fire("REPLICATE_ITEM_LIST_UPDATE") end
+      end, c)
+    end,
+    GetNumReplicateItems = function() return c.ahReady and #c.ahRows or 0 end,
+    GetReplicateItemInfo = function(i)
+      local r = c.ahRows[i + 1]
+      return "", 134400, r[2], 1, true, 1, nil, 0, 0, r[3], 0, nil, false, "", "", 2, r[1], true
     end,
   }
   env.C_Timer = {
@@ -612,6 +629,35 @@ local seen = V.BM.Store:GetSeller("Gwen Ashby")
 check(seen and seen.listings[gl.n] and seen.listings[gl.n].verified, "others hold Gwen's listing under her real name, verified")
 check(not V.BM.Store:GetSeller("Gwen"), "no stale copy under the short name")
 check(not Gw.env.BlackMarketDB.peers["Gwen Ashby"], "own echoes aren't counted as a peer")
+
+print("12. Auction house scan: lowest price per unit, last scanned")
+local A = Client.new("Ada")
+A:login()
+local Scan = A.BM.AHScan
+check(Scan:LowestPrice(2318) == nil and Scan:LastScannedText() == "AH not scanned", "no prices before the first scan")
+check(Scan:CannotStartReason() == "Open the auction house first.", "scan needs the auction house open")
+A:fire("AUCTION_HOUSE_SHOW")
+-- 2318: stacks of 20 at 400c (20c each) and a single at 25c; 2319: one bid-only row.
+A.ahRows = { { 2318, 20, 400 }, { 2318, 1, 25 }, { 2318, 5, 90 }, { 2319, 1, 0 }, { 4306, 10, 1000 } }
+for i = 1, 1200 do A.ahRows[#A.ahRows + 1] = { 5000 + (i % 7), 1, 1000 + i } end
+A.BM.UI:Open("post") -- the open Post tab updates when the scan finishes
+Scan:Start()
+check(Scan:GetState() == "waiting", "Scan AH arms the reader")
+local steps = 0
+while Scan:Step(0.25) and steps < 2000 do advance(0.25) steps = steps + 1 end
+check(Scan:GetState() == "idle", "scan finishes (" .. steps .. " steps)")
+check(Scan:LowestPrice(2318) == 18, "price is per unit and the lowest (90c / 5 = 18c)")
+check(Scan:LowestPrice(4306) == 100, "stack buyout divided by quantity")
+check(Scan:LowestPrice(2319) == nil, "bid-only listings are ignored")
+check(Scan:LowestPrice(5001) == 1001, "every item in a large scan is read")
+check(Scan:LastScannedText():match("^AH scan %d+m ago$") ~= nil, "last scanned time is shown (" .. Scan:LastScannedText() .. ")")
+check(Scan:CannotStartReason() and Scan:CannotStartReason():match("15 minutes") ~= nil, "15 minute cooldown between scans")
+advance(15 * 60)
+check(Scan:CannotStartReason() == nil, "scan available again after the cooldown")
+A:fire("AUCTION_HOUSE_CLOSED")
+A:logout()
+A:login()
+check(A.BM.AHScan:LowestPrice(2318) == 18, "prices survive a reload")
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",

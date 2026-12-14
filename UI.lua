@@ -83,6 +83,16 @@ local function MoneyFromBoxes(g, s, c)
   return (tonumber(g:GetText()) or 0) * 10000 + (tonumber(s:GetText()) or 0) * 100 + (tonumber(c:GetText()) or 0)
 end
 
+local function SetMoneyBoxes(g, s, c, copper)
+  if not copper then
+    g:SetText("") s:SetText("") c:SetText("")
+    return
+  end
+  g:SetText(math.floor(copper / 10000))
+  s:SetText(math.floor(copper / 100) % 100)
+  c:SetText(copper % 100)
+end
+
 local function OpenWhisper(name, text)
   local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
   if open then
@@ -554,9 +564,34 @@ local function BuildCompare(p)
   return c
 end
 
+-- "AH lowest: 1g 20s / scanned 2h ago" beside the price boxes.
+local function UpdateAHPrice(p, itemID)
+  local price, at = BM.AHScan:LowestPrice(itemID)
+  p.ahPrice:SetEnabled(price ~= nil)
+  if not itemID then
+    p.ahInfo:SetText("")
+  elseif not BM.AHScan:LastScanned() then
+    p.ahInfo:SetText("No auction house scan yet.\nOpen the AH and click Scan AH.")
+  elseif price then
+    p.ahInfo:SetText("AH lowest: " .. U.Money(price) .. " each\n|cff999999scanned " .. U.Age(at) .. " ago|r")
+  else
+    p.ahInfo:SetText("Not on the AH in the last scan\n|cff999999scanned " .. U.Age(BM.AHScan:LastScanned()) .. " ago|r")
+  end
+  return price
+end
+
 local function SetPostItem(itemID)
   local p = panels.post
+  if itemID ~= post.itemID then post.priceTyped = false end
   post.itemID = itemID
+  local ahPrice = UpdateAHPrice(p, itemID)
+  -- Fill the price from the auction house unless the player typed one or is
+  -- editing an existing listing. Works for sales and requests alike.
+  if not post.editing and not post.priceTyped then
+    post.filling = true
+    SetMoneyBoxes(p.gold, p.silver, p.copper, ahPrice)
+    post.filling = false
+  end
   if not itemID then
     p.slot.icon:SetTexture(nil)
     p.itemName:SetText("Drop an item here, or Shift-click one in your bags")
@@ -658,6 +693,32 @@ local function BuildPost(parent)
   p.copper:SetPoint("LEFT", sl, "RIGHT", 14, 0)
   p.copper:SetMaxLetters(2)
   local cl = Label(p, "c", "GameFontHighlight") cl:SetPoint("LEFT", p.copper, "RIGHT", 4, 0)
+  for _, e in ipairs({ p.gold, p.silver, p.copper }) do
+    e:HookScript("OnTextChanged", function(_, userInput)
+      if userInput and not post.filling then post.priceTyped = true end
+    end)
+  end
+  -- Put the auction house's lowest price back after typing over it.
+  p.ahPrice = Button(p, "AH price", 72, 22)
+  p.ahPrice:SetPoint("LEFT", cl, "RIGHT", 12, 0)
+  p.ahPrice:SetScript("OnClick", function()
+    local price = BM.AHScan:LowestPrice(post.itemID)
+    if not price then return end
+    post.filling = true
+    SetMoneyBoxes(p.gold, p.silver, p.copper, price)
+    post.filling = false
+    post.priceTyped = false
+  end)
+  p.ahPrice:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Use the lowest buyout per item from the last auction house scan.", 1, 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  p.ahPrice:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  p.ahInfo = Label(p, "", "GameFontHighlightSmall")
+  p.ahInfo:SetPoint("LEFT", p.ahPrice, "RIGHT", 8, 0)
+  p.ahInfo:SetWidth(165)
+  p.ahInfo:SetJustifyH("LEFT")
 
   y = y - 34
   local sideLabel = Label(p, "Listing type")
@@ -758,9 +819,7 @@ function UI:BeginEdit(l)
   post.editing = l
   p.qty:SetText(l.count)
   SetPostItem(l.itemID)
-  p.gold:SetText(math.floor(l.price / 10000))
-  p.silver:SetText(math.floor(l.price / 100) % 100)
-  p.copper:SetText(l.price % 100)
+  SetMoneyBoxes(p.gold, p.silver, p.copper, l.price)
   p.note:SetText(l.note or "")
   p.sideSell:SetChecked(l.side == "S")
   p.sideBuy:SetChecked(l.side == "B")
@@ -776,10 +835,9 @@ end
 function UI:EndEdit()
   local p = panels.post
   post.editing = nil
+  post.priceTyped = false
   p.qty:SetText("")
-  p.gold:SetText("")
-  p.silver:SetText("")
-  p.copper:SetText("")
+  SetMoneyBoxes(p.gold, p.silver, p.copper, nil)
   p.note:SetText("")
   p.sideSell:SetChecked(true)
   p.sideBuy:SetChecked(false)
@@ -943,8 +1001,17 @@ function UI:Refresh()
   local st = BM.Store:Stats()
   local sync = BM.Comm.channelState == "ok" and "|cff40ff40live|r"
     or (BM.Comm.channelState == "blocked" and "|cffffd000guild and whispers only|r" or "|cff999999connecting|r")
-  frame.status:SetText(string.format("Sync %s  ·  %d players seen this hour  ·  %d listings from %d sellers",
-    sync, BM.Comm:RecentPeerCount(), st.listings, st.sellers))
+  frame.status:SetText(string.format("Sync %s  ·  %d players this hour  ·  %d listings from %d sellers  ·  %s",
+    sync, BM.Comm:RecentPeerCount(), st.listings, st.sellers, BM.AHScan:LastScannedText()))
+  local scanState, scanProgress = BM.AHScan:GetState()
+  if scanState == "waiting" then
+    frame.scan:SetText("Waiting...")
+  elseif scanState == "reading" then
+    frame.scan:SetText(string.format("Reading %d%%", scanProgress * 100))
+  else
+    frame.scan:SetText("Scan AH")
+  end
+  frame.scan:SetEnabled(scanState == "idle")
 end
 
 function UI:ShowTab(name)
@@ -1017,6 +1084,23 @@ function UI:Build()
   sync:SetScript("OnLeave", function() GameTooltip:Hide() end)
   frame.sync = sync
 
+  -- Same as /bm scan: full auction house scan for lowest prices.
+  local scan = Button(frame, "Scan AH", 90, 24)
+  scan:SetPoint("LEFT", sync, "RIGHT", 4, 0)
+  scan:SetScript("OnClick", function() BM.AHScan:Start() end)
+  scan:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Scan the auction house for the lowest price of every item (same as /bm scan). "
+      .. "The Post tab fills its price from this.", 1, 1, 1, 1, true)
+    local t = BM.AHScan:LastScanned()
+    GameTooltip:AddLine(t and ("Last scanned " .. U.Age(t) .. " ago (" .. date("%H:%M %d %b", t) .. ").") or "Never scanned.", 0.8, 0.8, 0.8, true)
+    local why = BM.AHScan:CannotStartReason()
+    if why then GameTooltip:AddLine(why, 1, 0.3, 0.3, true) end
+    GameTooltip:Show()
+  end)
+  scan:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  frame.scan = scan
+
   frame.status = Label(frame, "", "GameFontDisableSmall")
   frame.status:SetPoint("BOTTOMRIGHT", -14, 12)
 
@@ -1041,6 +1125,12 @@ BM:On("LISTING_CHANGED", function() UI:QueueRefresh() end)
 BM:On("STORE_PRUNED", function() UI:QueueRefresh() end)
 BM:On("SYNC_STATE", function() UI:QueueRefresh() end)
 BM:On("INVENTORY_CHANGED", function() UI:QueueRefresh() end)
+BM:On("AH_SCAN_STATE", function() UI:QueueRefresh() end)
+-- A finished scan updates the Post tab, and fills the price if it's still untouched.
+BM:On("AH_SCAN_DONE", function()
+  if panels.post then SetPostItem(post.itemID) end
+  UI:QueueRefresh()
+end)
 BM:RegisterEvent("GET_ITEM_INFO_RECEIVED", function() UI:QueueRefresh() end)
 
 -- Addon compartment (minimap addon menu), if this client has one.

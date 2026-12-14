@@ -113,6 +113,8 @@ local function InitDB()
   db.history = db.history or {}   -- our removed listings: { itemID, count, price, side, reason, time }
   db.wireNames = db.wireNames or {} -- [UnitName] = name as it arrives in addon messages
   db.bank = db.bank or {}         -- [character] = { [itemID] = count } as of the last bank visit
+  db.ah = db.ah or {}             -- last auction house scan: prices, scannedAt, items, listings, lastReplicate
+  db.ah.prices = db.ah.prices or {} -- [itemID] = lowest buyout per unit (copper)
   -- Future migrations go here: if db.schema < 2 then ... db.schema = 2 end
   BM.db = db
 end
@@ -172,6 +174,7 @@ BM:RegisterEvent("PLAYER_LOGIN", function()
   BM.Comm:Init()
   BM.Sync:Init()
   BM.Inventory:Init()
+  BM.AHScan:Init()
   BM.Minimap:Init()
 end)
 
@@ -219,6 +222,8 @@ SlashCmdList.BLACKMARKET = function(msg)
     BM.Comm:PrintDiagnostics()
   elseif cmd == "sync" then
     BM:RequestSync()
+  elseif cmd == "scan" then
+    BM.AHScan:Start()
   elseif cmd == "channel" then
     BM.db.settings.useChannel = (rest ~= "off")
     BM:Print("Channel sync " .. (BM.db.settings.useChannel and "on" or "off") .. ". /reload to apply.")
@@ -234,6 +239,7 @@ SlashCmdList.BLACKMARKET = function(msg)
     BM:Print("/bm  open the board")
     BM:Print("/bm status  cache and sync state")
     BM:Print("/bm sync  ask peers for updates now")
+    BM:Print("/bm scan  scan the auction house for lowest prices (auction house must be open)")
     BM:Print("/bm diag  sync diagnostics to send to the developer")
     BM:Print("/bm channel on|off  use the hidden sync channel")
     BM:Print("/bm minimap  hide or show the minimap button")
