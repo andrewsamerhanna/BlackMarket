@@ -189,7 +189,12 @@ end
 function Scan:Start()
   local why = self:CannotStartReason()
   if why then return BM:Print(why) end
-  C_AuctionHouse.ReplicateItems() -- the hook below arms the reader
+  -- Other addons hook this call too. While starting is set, Forever AH
+  -- Analyst leaves the scan to us (no capture, no Save & Analyze popup).
+  self.starting = true
+  local ok, err = pcall(C_AuctionHouse.ReplicateItems) -- the hook below arms the reader
+  self.starting = false
+  if not ok then geterrorhandler()(err) end
 end
 
 function Scan:Init()
