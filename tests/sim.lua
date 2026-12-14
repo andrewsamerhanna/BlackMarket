@@ -1,0 +1,334 @@
+-- Offline multi-client simulator for Black Market's sync protocol.
+-- Runs several copies of the addon in one Lua 5.1 process against a fake
+-- WoW API and a fake network, then checks that caches converge.
+--
+--   lua5.1 tests/sim.lua            (run from the repo root)
+--
+-- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
+-- its window is never built here; check the window in game.
+local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
+local FILES = { "Util.lua", "Core.lua", "Store.lua", "Comm.lua", "Sync.lua", "UI.lua" }
+
+math.randomseed(42)
+
+----------------------------------------------------------------------
+-- Virtual clock and timers
+----------------------------------------------------------------------
+local clock = 0
+local SERVER_EPOCH = 1800000000
+local timers = {}
+
+local function schedule(at, fn, owner)
+  timers[#timers + 1] = { at = at, fn = fn, owner = owner, session = owner and owner.session }
+end
+
+local function advance(seconds)
+  local stop = clock + seconds
+  while true do
+    local nextI, nextAt
+    for i, t in ipairs(timers) do
+      if t.at <= stop and (not nextAt or t.at < nextAt) then nextI, nextAt = i, t.at end
+    end
+    if not nextI then break end
+    local t = table.remove(timers, nextI)
+    clock = math.max(clock, t.at)
+    if not t.owner or (t.owner.online and t.owner.session == t.session) then t.fn() end
+  end
+  clock = stop
+end
+
+----------------------------------------------------------------------
+-- Fake network
+----------------------------------------------------------------------
+local clients = {}           -- name -> client
+local channels = {}          -- channelName -> { [clientName] = true }
+local net = { sent = 0, bytes = 0, byDist = {}, channelBlocked = false, maxLen = 0 }
+local LATENCY = 0.05
+
+local function deliver(to, prefix, text, dist, from)
+  schedule(clock + LATENCY, function()
+    to:fire("CHAT_MSG_ADDON", prefix, text, dist, from)
+  end, to)
+end
+
+----------------------------------------------------------------------
+-- Client: one copy of the addon with its own globals
+----------------------------------------------------------------------
+local Client = {}
+Client.__index = Client
+
+local function noop() end
+local function widget()
+  local w = {}
+  return setmetatable(w, { __index = function() return noop end })
+end
+
+function Client.new(name, opts)
+  opts = opts or {}
+  local c = setmetatable({ name = name, online = false, handlers = {}, guild = opts.guild, printed = {} }, Client)
+  c.savedDB = opts.db
+  return c
+end
+
+function Client:fire(event, ...)
+  if not self.online and event ~= "ADDON_LOADED" then return end
+  if self.onEvent then self.onEvent(self.eventFrame, event, ...) end
+end
+
+function Client:buildEnv()
+  local c = self
+  local env = setmetatable({}, { __index = _G })
+  env._G = env
+  env.SlashCmdList = {}
+  env.UISpecialFrames = {}
+  env.tinsert = table.insert
+  env.print = function(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+    c.printed[#c.printed + 1] = table.concat(parts, " ")
+  end
+  env.geterrorhandler = function() return function(e) error(e, 2) end end
+  env.hooksecurefunc = noop
+  env.GetTime = function() return clock end
+  env.GetServerTime = function() return SERVER_EPOCH + math.floor(clock) end
+  env.time = env.GetServerTime
+  env.UnitName = function(unit) if unit == "player" then return c.name end end
+  env.UnitFactionGroup = function() return "Alliance" end
+  env.Ambiguate = function(n) return n end
+  env.IsTrialAccount = function() return false end
+  env.IsInGuild = function() return c.guild ~= nil end
+  env.GetCoinTextureString = function(cp) return tostring(cp) .. "c" end
+  env.Enum = { SendAddonMessageResult = { Success = 0, InvalidPrefix = 1, InvalidMessage = 2,
+    AddonMessageThrottle = 3, InvalidChatType = 4, NotInGroup = 5, TargetRequired = 6,
+    InvalidChannel = 7, ChannelThrottle = 8, GeneralError = 9 } }
+  env.C_Item = {
+    GetItemInfo = function(id) return "Item" .. id, "item:" .. id, 1 end,
+    GetItemIconByID = function() return 134400 end,
+    RequestLoadItemDataByID = noop,
+    GetItemCount = function() return 0 end,
+  }
+  env.C_Timer = {
+    After = function(d, fn) schedule(clock + d, fn, c) end,
+    NewTicker = function(d, fn)
+      local t = { cancelled = false }
+      local function tick()
+        if t.cancelled then return end
+        fn()
+        if not t.cancelled then schedule(clock + d, tick, c) end
+      end
+      schedule(clock + d, tick, c)
+      function t:Cancel() self.cancelled = true end
+      return t
+    end,
+  }
+  env.CreateFrame = function()
+    local f = widget()
+    rawset(f, "RegisterEvent", noop)
+    rawset(f, "SetScript", function(self, what, fn)
+      if what == "OnEvent" and not c.eventFrame then c.eventFrame, c.onEvent = self, fn end
+    end)
+    return f
+  end
+  env.JoinTemporaryChannel = function(ch)
+    channels[ch] = channels[ch] or {}
+    channels[ch][c.name] = true
+  end
+  env.GetChannelName = function(ch)
+    if channels[ch] and channels[ch][c.name] then return 5, ch end
+    return 0
+  end
+  env.C_ChatInfo = {
+    RegisterAddonMessagePrefix = noop,
+    InChatMessagingLockdown = function() return false end,
+    SendAddonMessage = function(prefix, text, dist, target)
+      assert(#text <= 255, "addon message over 255 bytes: " .. #text)
+      net.maxLen = math.max(net.maxLen, #text)
+      net.sent = net.sent + 1
+      net.bytes = net.bytes + #text
+      net.byDist[dist] = (net.byDist[dist] or 0) + 1
+      if dist == "CHANNEL" then
+        if net.channelBlocked then return env.Enum.SendAddonMessageResult.ChannelThrottle end
+        local members
+        for _, m in pairs(channels) do if m[c.name] then members = m end end
+        for n in pairs(members or {}) do
+          if clients[n] and clients[n].online then deliver(clients[n], prefix, text, dist, c.name) end
+        end
+      elseif dist == "WHISPER" then
+        local to = clients[target]
+        if to and to.online then deliver(to, prefix, text, dist, c.name) end
+      elseif dist == "GUILD" then
+        for n, o in pairs(clients) do
+          if o.online and o.guild == c.guild then deliver(o, prefix, text, dist, c.name) end
+        end
+      end
+      return 0
+    end,
+  }
+  return env
+end
+
+function Client:login()
+  clients[self.name] = self
+  self.session = (self.session or 0) + 1
+  self.eventFrame, self.onEvent = nil, nil
+  local env = self:buildEnv()
+  env.BlackMarketDB = self.savedDB
+  local ns = {}
+  for _, file in ipairs(FILES) do
+    local chunk = assert(loadfile(ROOT .. file))
+    setfenv(chunk, env)
+    chunk("BlackMarket", ns)
+  end
+  self.env, self.BM = env, ns
+  self.online = true
+  self:fire("ADDON_LOADED", "BlackMarket")
+  self:fire("PLAYER_LOGIN")
+end
+
+function Client:logout()
+  self.savedDB = self.env.BlackMarketDB
+  self.online = false
+  for _, m in pairs(channels) do m[self.name] = nil end
+end
+
+function Client:post(itemID, count, price, note)
+  return self.BM.Store:Post(itemID, count, price, "S", note)
+end
+
+-- Sorted "Seller#n" keys of live listings this client can see.
+function Client:view()
+  local out = {}
+  for _, l in ipairs(self.BM.Store:Query({})) do out[#out + 1] = l.key end
+  table.sort(out)
+  return table.concat(out, ",")
+end
+
+----------------------------------------------------------------------
+-- Assertions
+----------------------------------------------------------------------
+local failures, passes = 0, 0
+local function check(cond, msg)
+  if cond then
+    passes = passes + 1
+    print("  ok   " .. msg)
+  else
+    failures = failures + 1
+    print("  FAIL " .. msg)
+  end
+end
+
+local function same(list, msg)
+  local first = list[1]:view()
+  local allSame = true
+  for i = 2, #list do
+    if list[i]:view() ~= first then allSame = false end
+  end
+  if not allSame then
+    for _, c in ipairs(list) do print("       " .. c.name .. ": " .. c:view()) end
+  end
+  check(allSame, msg)
+end
+
+----------------------------------------------------------------------
+-- Scenarios
+----------------------------------------------------------------------
+print("1. Live post reaches everyone online")
+local A, B, C = Client.new("Aria"), Client.new("Bram"), Client.new("Cole")
+A:login() B:login() C:login()
+advance(40)
+check(A.BM.Comm.channelState == "ok", "channel probe succeeds")
+A:post(2318, 20, 4500, "Light leather, more on request")
+A:post(4234, 5, 25000)
+local long = A:post(14047, 40, 1200, string.rep("Runecloth, bulk discounts available. ", 3))
+advance(10)
+same({ A, B, C }, "A's three listings visible on A, B and C")
+check(#B:view() > 0 and B.BM.Store:GetSeller("Aria").listings[1].verified, "listings heard from the seller are verified")
+
+print("2. Seller offline, new player gets listings by relay")
+A:logout()
+local D = Client.new("Dax")
+D:login()
+advance(600)
+same({ B, C, D }, "D learned A's listings from B or C")
+local dl = D.BM.Store:GetSeller("Aria")
+check(dl and dl.listings[1] and not dl.listings[1].verified, "relayed listings are marked unverified")
+check(dl and dl.listings[3] and dl.listings[3].note == long.note, "long note survived chunking")
+
+do
+  local got
+  local orig = D.BM.Sync.OnMessage
+  D.BM.Sync.OnMessage = function(self, body) got = body end
+  local big = "X^1^" .. string.rep("abcdefghij", 100)
+  B.BM.Comm:Whisper("Dax", big, 2)
+  advance(5)
+  D.BM.Sync.OnMessage = orig
+  check(got == big, "1000-byte message chunked and reassembled intact")
+end
+
+print("3. Removal propagates while others are offline")
+C:logout()
+A:login()
+advance(30)
+A.BM.Store:Remove(2)
+advance(10)
+check(not B:view():find("Aria#2"), "B saw the removal immediately")
+A:logout()
+C:login()
+advance(900)
+same({ B, C, D }, "C caught up on the removal by relay after coming back")
+check(not C:view():find("Aria#2"), "Aria#2 gone on C")
+
+print("4. Seller loses SavedVariables")
+A.savedDB = nil
+A:login()
+advance(60)
+A:post(2589, 10, 300)
+advance(900)
+same({ A, B, C, D }, "old listings replaced by A's real state everywhere")
+local bAria = B.BM.Store:ListingsFor("Aria")
+check(#bAria == 1 and bAria[1].itemID == 2589, "B holds only A's one real listing")
+check(B:view():find("Aria#") ~= nil, "B has A's new listing")
+
+print("5. Channel refused: guild and whispers still sync")
+net.channelBlocked = true
+local E, F = Client.new("Elin", { guild = "G" }), Client.new("Finn", { guild = "G" })
+E:login() F:login()
+advance(60)
+E:post(3575, 8, 2000)
+advance(30)
+check(F:view():find("Elin#1") ~= nil, "guildmate F got E's listing without the channel")
+net.channelBlocked = false
+
+print("6. Expiry of abandoned listings")
+for _, c in ipairs({ A, C, D, E, F }) do if c.online then c:logout() end end
+advance(15 * 86400)
+B.BM.Store:Prune()
+check(not B:view():find("Aria#"), "A's listings pruned from B after 14+ days without contact")
+
+print("7. Busy realm: 30 players, 20 sellers x 10 listings, players drifting in and out")
+B:logout()
+local crowd = {}
+local before = { sent = net.sent, channel = net.byDist.CHANNEL or 0 }
+for i = 1, 30 do crowd[i] = Client.new("P" .. i) crowd[i]:login() end
+advance(60)
+for i = 1, 20 do
+  for j = 1, 10 do crowd[i]:post(1000 + j, j, 100 * j) end
+end
+advance(120)
+for i = 1, 10 do crowd[i]:logout() end      -- half the sellers leave
+for i = 31, 40 do crowd[i] = Client.new("P" .. i) crowd[i]:login() end -- newcomers arrive
+local start = clock
+advance(1800)
+local online = {}
+for i = 11, 40 do online[#online + 1] = crowd[i] end
+same(online, "all 30 online players converge on 200 listings")
+check(#crowd[40].BM.Store:Query({}) == 200, "a newcomer sees all 200 listings, including from offline sellers")
+local chMsgs = (net.byDist.CHANNEL or 0) - before.channel
+print(string.format("       channel messages in this scenario: %d (%.1f per minute over %d min)",
+  chMsgs, chMsgs / ((clock - start + 180) / 60), (clock - start + 180) / 60))
+
+print("")
+print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",
+  net.sent, net.bytes, net.maxLen, net.byDist.CHANNEL or 0, net.byDist.WHISPER or 0, net.byDist.GUILD or 0))
+print(string.format("%d passed, %d failed", passes, failures))
+os.exit(failures == 0 and 0 or 1)
