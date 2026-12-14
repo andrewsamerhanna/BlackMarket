@@ -38,7 +38,7 @@ The window works like the auction house.
   than you hold in bags and bank across all your listings of that item: with 98 Light
   Leather and four stacks of 20 up, the fifth can be at most 18. On the right, *For sale now* lists everyone's
   current listings of that item, cheapest per item first, so you can compare. It shows how many you
-  have and the lowest price on the board. Items that can't be traded (Bind on Pickup,
+  have in your bags and in your bank (as of your last bank visit) and the lowest price on the board. Items that can't be traded (Bind on Pickup,
   quest, account-bound) can't be posted at all, and soulbound items can't be listed
   for sale.
 - **Auction house prices**: open the auction house, then click *Scan AH* at the bottom

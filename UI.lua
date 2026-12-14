@@ -609,7 +609,8 @@ local function SetPostItem(itemID)
   p.max:Enable()
   p.slot.icon:SetTexture(BM.Store:ItemIcon(itemID))
   p.itemName:SetText(ItemLink(itemID) or ("item:" .. itemID))
-  local inBags = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID)) or (GetItemCount and GetItemCount(itemID)) or 0
+  local inBags = BM.Inventory:BagCount(itemID)
+  local inBank, bankKnown = BM.Inventory:BankCount(itemID)
   local exceptN = post.editing and post.editing.n
   local avail, _, listed = BM.Inventory:Available(itemID, exceptN)
   if (tonumber(p.qty:GetText()) or 0) < 1 then p.qty:SetText(math.max(1, BM.Inventory:MaxToList(itemID, exceptN))) end
@@ -617,9 +618,12 @@ local function SetPostItem(itemID)
   for _, l in ipairs(BM.Store:Query({ side = "S" })) do
     if l.itemID == itemID and l.seller ~= BM:Me() and (not lowest or l.price < lowest) then lowest = l.price end
   end
-  local hint = "In your bags: " .. inBags
-  if listed > 0 then hint = hint .. "    Already listed: " .. listed .. "    Left to sell: " .. avail end
-  if lowest then hint = hint .. "    Lowest on Black Market: " .. U.Money(lowest) .. " each" end
+  -- The bank count is from the last bank visit; "?" until the bank has been opened once.
+  local hint = "In your bags: " .. inBags .. "    In your bank: " .. (bankKnown and inBank or "? (open your bank once)")
+  local second = {}
+  if listed > 0 then second[#second + 1] = "Already listed: " .. listed .. "    Left to sell: " .. avail end
+  if lowest then second[#second + 1] = "Lowest on Black Market: " .. U.Money(lowest) .. " each" end
+  if #second > 0 then hint = hint .. "\n" .. table.concat(second, "    ") end
   local why = BM.Inventory:CannotListReason(itemID, "S")
   if why then hint = hint .. "\n|cffff4040This item is " .. why .. " and can't be traded" ..
     (why == "soulbound" and " (it can still be requested)." or ".") .. "|r" end
@@ -670,6 +674,8 @@ local function BuildPost(parent)
   p.itemName:SetPoint("LEFT", slot, "RIGHT", 12, 8)
   p.hint = Label(p, "", "GameFontDisableSmall")
   p.hint:SetPoint("TOPLEFT", p.itemName, "BOTTOMLEFT", 0, -6)
+  p.hint:SetWidth(500) -- stay clear of the For sale now panel
+  p.hint:SetJustifyH("LEFT")
 
   local y = -100
   local qtyLabel = Label(p, "Quantity")
