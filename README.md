@@ -34,7 +34,8 @@ The window works like the auction house.
   whisper to the seller (or requester) with the item, quantity and price filled in.
 - **Post**: drop an item on the slot or Shift-click it in your bags, then set the
   quantity (*Max* fills in everything you have of it in your bags) and the price per
-  item, and click *Post listing*. It shows how many you
+  item, and click *Post listing*. On the right, *For sale now* lists everyone's
+  current listings of that item, cheapest per item first, so you can compare. It shows how many you
   have and the lowest price on the board. Items that can't be traded (Bind on Pickup,
   quest, account-bound) can't be posted at all, and soulbound items can't be listed
   for sale.

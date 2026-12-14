@@ -475,6 +475,85 @@ end
 ----------------------------------------------------------------------
 local post = { itemID = nil }
 
+----------------------------------------------------------------------
+-- Price comparison beside the Post form: everyone's for-sale listings of
+-- the chosen item, cheapest per item first.
+----------------------------------------------------------------------
+local CMP_ROWS, CMP_H = 15, 18
+local CMP_COLS = { { "seller", "Seller", 150 }, { "count", "Qty", 45 }, { "price", "Price each", 130 } }
+
+local function BuildCompare(p)
+  local c = CreateFrame("Frame", nil, p)
+  c:SetPoint("TOPRIGHT", -14, -24)
+  c:SetSize(340, 40 + CMP_ROWS * CMP_H)
+  local bg = c:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0, 0, 0, 0.25)
+  c.title = Label(c, "", "GameFontNormal")
+  c.title:SetPoint("TOPLEFT", 8, -6)
+  local x = 8
+  for _, col in ipairs(CMP_COLS) do
+    local h = Label(c, col[2], "GameFontNormalSmall")
+    h:SetPoint("TOPLEFT", x, -24)
+    x = x + col[3]
+  end
+  c.rows = {}
+  for i = 1, CMP_ROWS do
+    local row = CreateFrame("Frame", nil, c)
+    row:SetSize(324, CMP_H)
+    row:SetPoint("TOPLEFT", 8, -40 - (i - 1) * CMP_H)
+    row.cells = {}
+    local cx = 0
+    for _, col in ipairs(CMP_COLS) do
+      local fs = Label(row, "", "GameFontHighlightSmall")
+      fs:SetPoint("LEFT", cx, 0)
+      fs:SetWidth(col[3] - 6)
+      fs:SetJustifyH("LEFT")
+      fs:SetWordWrap(false)
+      row.cells[col[1]] = fs
+      cx = cx + col[3]
+    end
+    c.rows[i] = row
+  end
+  c.empty = Label(c, "", "GameFontDisableSmall")
+  c.empty:SetPoint("TOPLEFT", 8, -44)
+  c.offset = 0
+  c:EnableMouseWheel(true)
+  c:SetScript("OnMouseWheel", function(self, delta)
+    self.offset = self.offset - delta * 3
+    self:Fill(post.itemID)
+  end)
+
+  function c:Fill(itemID)
+    if not itemID then self:Hide() return end
+    self:Show()
+    local list = {}
+    for _, l in ipairs(BM.Store:Query({ side = "S", sort = "price" })) do
+      if l.itemID == itemID then list[#list + 1] = l end
+    end
+    self.offset = U.Clamp(self.offset, 0, math.max(0, #list - CMP_ROWS))
+    self.title:SetText("For sale now (" .. #list .. "), cheapest first")
+    self.empty:SetText(#list == 0 and "Nobody is selling this right now." or "")
+    local me = BM:Me()
+    for i, row in ipairs(self.rows) do
+      local l = list[self.offset + i]
+      if l then
+        local pending = BM.Store:IsPending(l)
+        local who = l.seller == me and "|cff40ff40You|r" or (l.verified and l.seller or ("|cff999999" .. l.seller .. "|r"))
+        row.cells.seller:SetText(who .. (pending and " |cffffd000(pending)|r" or ""))
+        row.cells.count:SetText(l.count)
+        row.cells.price:SetText(U.Money(l.price))
+        row:SetAlpha(pending and 0.6 or 1)
+        row:Show()
+      else
+        row:Hide()
+      end
+    end
+  end
+  c:Hide()
+  return c
+end
+
 local function SetPostItem(itemID)
   local p = panels.post
   post.itemID = itemID
@@ -483,6 +562,7 @@ local function SetPostItem(itemID)
     p.itemName:SetText("Drop an item here, or Shift-click one in your bags")
     p.hint:SetText("")
     p.max:Disable()
+    p.compare:Fill(nil)
     return
   end
   p.max:Enable()
@@ -500,6 +580,9 @@ local function SetPostItem(itemID)
   if why then hint = hint .. "\n|cffff4040This item is " .. why .. " and can't be traded" ..
     (why == "soulbound" and " (it can still be requested)." or ".") .. "|r" end
   p.hint:SetText(hint)
+  if p.compare.lastItem ~= itemID then p.compare.offset = 0 end
+  p.compare.lastItem = itemID
+  p.compare:Fill(itemID)
 end
 
 local function TakeCursorItem()
@@ -652,6 +735,7 @@ local function BuildPost(parent)
   p.removeListing:Hide()
   p.UpdateTotal = UpdateTotal
 
+  p.compare = BuildCompare(p)
   panels.post = p -- SetPostItem reads panels.post, so register before first use
   SetPostItem(nil)
   UpdateTotal()
@@ -827,6 +911,8 @@ function UI:Refresh()
     p.header.seller:SetText(state.side == "B" and "Requester" or "Seller")
     p.sell:SetEnabled(state.side ~= "S")
     p.buy:SetEnabled(state.side ~= "B")
+  elseif state.tab == "post" then
+    panels.post.compare:Fill(post.itemID) -- new listings may have arrived
   elseif state.tab == "mine" then
     local p = panels.mine
     local list = BM.Store:ListingsFor(BM:Me())
