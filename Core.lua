@@ -172,6 +172,7 @@ BM:RegisterEvent("PLAYER_LOGIN", function()
   BM.Comm:Init()
   BM.Sync:Init()
   BM.Inventory:Init()
+  BM.Minimap:Init()
 end)
 
 -- Trade helper: when a trade window opens, remind both sides what was listed.
@@ -219,6 +220,8 @@ SlashCmdList.BLACKMARKET = function(msg)
   elseif cmd == "debug" then
     BM.db.settings.debug = not BM.db.settings.debug
     BM:Print("Debug " .. (BM.db.settings.debug and "on" or "off"))
+  elseif cmd == "minimap" then
+    BM.Minimap:Toggle()
   elseif cmd == "wipe" then
     BM.Store:WipeOthers()
     BM:Print("Cleared cached listings from other players. Yours were kept.")
@@ -228,6 +231,7 @@ SlashCmdList.BLACKMARKET = function(msg)
     BM:Print("/bm sync  ask peers for updates now")
     BM:Print("/bm diag  sync diagnostics to send to the developer")
     BM:Print("/bm channel on|off  use the hidden sync channel")
+    BM:Print("/bm minimap  hide or show the minimap button")
     BM:Print("/bm wipe  forget other players' listings")
     BM:Print("/bm debug  toggle debug output")
   end

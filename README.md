@@ -79,8 +79,11 @@ Grey seller names mean another player relayed the listing while the seller was
 offline. They're almost always accurate, but confirm with the seller before you
 pay.
 
-Slash commands: `/bm status`, `/bm sync`, `/bm channel on|off`, `/bm wipe`,
-`/bm debug`.
+The coin button on the minimap opens the board (right-click opens My Listings).
+Drag it to move it around the minimap edge; its spot is saved per character.
+
+Slash commands: `/bm status`, `/bm sync`, `/bm channel on|off`, `/bm minimap`
+(hide or show the minimap button), `/bm wipe`, `/bm debug`.
 
 ## How sync works
 

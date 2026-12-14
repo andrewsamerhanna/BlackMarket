@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "UI.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "UI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -589,6 +589,17 @@ local ui_ok, ui_err = pcall(function()
   UI:EndEdit()
   UI:CancelListing(mine[1])
 end)
+local mm_ok, mm_err = pcall(function()
+  local fake = widget()
+  rawset(fake, "GetWidth", function() return 140 end)
+  S.env.Minimap = fake
+  S.BM.Minimap:Init()
+  S.BM.Minimap:Toggle()
+  S.BM.Minimap:Toggle()
+end)
+local mmS = S.env.BlackMarketDB.minimap and S.env.BlackMarketDB.minimap[S.name]
+check(mm_ok and mmS and mmS.angle == 200 and mmS.hidden == false,
+  "minimap button builds, saves per character, hides and shows" .. (mm_ok and "" or (": " .. tostring(mm_err))))
 check(ui_ok, "window code runs without errors" .. (ui_ok and "" or (": " .. tostring(ui_err))))
 
 print("11. Our name arrives in a different form than UnitName (surnames)")

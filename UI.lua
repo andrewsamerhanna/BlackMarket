@@ -1009,6 +1009,12 @@ function UI:Build()
   self:ShowTab("browse")
 end
 
+function UI:Open(tab)
+  if not frame then self:Build() end
+  frame:Show()
+  if tab then self:ShowTab(tab) end
+end
+
 function UI:Toggle()
   if not frame then self:Build() end
   frame:SetShown(not frame:IsShown())
