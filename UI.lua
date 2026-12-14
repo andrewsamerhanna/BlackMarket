@@ -569,12 +569,15 @@ local function SetPostItem(itemID)
   p.slot.icon:SetTexture(BM.Store:ItemIcon(itemID))
   p.itemName:SetText(ItemLink(itemID) or ("item:" .. itemID))
   local inBags = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(itemID)) or (GetItemCount and GetItemCount(itemID)) or 0
-  if (tonumber(p.qty:GetText()) or 0) < 1 then p.qty:SetText(math.max(1, inBags)) end
+  local exceptN = post.editing and post.editing.n
+  local avail, _, listed = BM.Inventory:Available(itemID, exceptN)
+  if (tonumber(p.qty:GetText()) or 0) < 1 then p.qty:SetText(math.max(1, BM.Inventory:MaxToList(itemID, exceptN))) end
   local lowest
   for _, l in ipairs(BM.Store:Query({ side = "S" })) do
     if l.itemID == itemID and l.seller ~= BM:Me() and (not lowest or l.price < lowest) then lowest = l.price end
   end
   local hint = "In your bags: " .. inBags
+  if listed > 0 then hint = hint .. "    Already listed: " .. listed .. "    Left to sell: " .. avail end
   if lowest then hint = hint .. "    Lowest on Black Market: " .. U.Money(lowest) .. " each" end
   local why = BM.Inventory:CannotListReason(itemID, "S")
   if why then hint = hint .. "\n|cffff4040This item is " .. why .. " and can't be traded" ..
@@ -637,8 +640,8 @@ local function BuildPost(parent)
   p.max:SetPoint("LEFT", p.qty, "RIGHT", 6, 0)
   p.max:SetScript("OnClick", function()
     if not post.itemID then return end
-    local n = BM.Inventory:BagCount(post.itemID)
-    if n > 0 then p.qty:SetText(n) end
+    local n = BM.Inventory:MaxToList(post.itemID, post.editing and post.editing.n)
+    if n > 0 then p.qty:SetText(n) else BM:Print("All of these you have are already listed.") end
   end)
 
   y = y - 34
@@ -698,6 +701,13 @@ local function BuildPost(parent)
     if why then
       return BM:Print((ItemLink(post.itemID) or "That item") .. " is " .. why .. " and can't be traded, so it can't be "
         .. (side == "B" and "requested." or "listed for sale."))
+    end
+    if side == "S" then
+      local avail, held, listed = BM.Inventory:Available(post.itemID, post.editing and post.editing.n)
+      if qty > avail then
+        return BM:Print(string.format("You can list at most %d more of %s: you have %d (bags and bank) and %d %s already listed.",
+          avail, ItemLink(post.itemID) or "that item", held, listed, listed == 1 and "is" or "are"))
+      end
     end
     if post.editing then
       BM.Store:Update(post.editing.n, qty, price, p.note:GetText(), side)

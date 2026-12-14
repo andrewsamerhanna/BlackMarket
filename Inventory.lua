@@ -77,6 +77,25 @@ function Inv:HeldCount(itemID)
   return self:BagCount(itemID) + (self:BankCount(itemID))
 end
 
+-- How many more of this item we could list for sale: everything we hold
+-- (bags + bank) minus what our other for-sale listings already promise.
+-- exceptN skips one listing (the one being edited). Returns available,
+-- held, alreadyListed.
+function Inv:Available(itemID, exceptN)
+  local held = self:HeldCount(itemID)
+  local listed = 0
+  for _, l in ipairs(BM.Store:OwnListingsForItem(itemID)) do
+    if l.side == "S" and l.n ~= exceptN then listed = listed + l.count end
+  end
+  return math.max(0, held - listed), held, listed
+end
+
+-- Quantity the Max button fills in: what's in your bags, capped by what's
+-- still unlisted.
+function Inv:MaxToList(itemID, exceptN)
+  return math.min(self:BagCount(itemID), (self:Available(itemID, exceptN)))
+end
+
 -- True when every copy of the item in our bags is soulbound.
 function Inv:AllCopiesBound(itemID)
   if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then return false end

@@ -506,6 +506,19 @@ T.bags[2773] = 0
 T:fire("BAG_UPDATE_DELAYED")
 check(own(tr.n).deleted and hs[#hs].reason == "sold", "trading the rest marks it sold")
 
+print("10a. Can't list more than you own")
+T.bags[2790] = 98
+for _ = 1, 4 do T:post(2790, 20, 10) end
+local av, held, listed = T.BM.Inventory:Available(2790)
+check(av == 18 and held == 98 and listed == 80, "98 owned with four stacks of 20 listed leaves 18 to list")
+check(T.BM.Inventory:MaxToList(2790) == 18, "Max offers 18 for the fifth stack")
+local first = T.BM.Store:OwnListingsForItem(2790)[1]
+check(T.BM.Inventory:Available(2790, first.n) == 38, "editing a stack counts its own 20 as free")
+T.bags[2791] = 4
+check(T.BM.Inventory:MaxToList(2791) == 4, "4 belts: Max is 4")
+T.bankItems[2792], T.bags[2792] = 0, 10
+check(T.BM.Inventory:Available(2792) == 10, "nothing listed: everything held is available")
+
 print("10b. Untradeable items, cancel and categories")
 local Inv = T.BM.Inventory
 check(Inv:CannotListReason(19019, "S") == "Bind on Pickup", "Bind on Pickup items can't be listed for sale")

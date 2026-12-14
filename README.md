@@ -33,8 +33,10 @@ The window works like the auction house.
   *Price each* or *Age* to sort. *Contact* opens a
   whisper to the seller (or requester) with the item, quantity and price filled in.
 - **Post**: drop an item on the slot or Shift-click it in your bags, then set the
-  quantity (*Max* fills in everything you have of it in your bags) and the price per
-  item, and click *Post listing*. On the right, *For sale now* lists everyone's
+  quantity (*Max* fills in everything you have of it in your bags that isn't already
+  listed) and the price per item, and click *Post listing*. You can't list more for sale
+  than you hold in bags and bank across all your listings of that item: with 98 Light
+  Leather and four stacks of 20 up, the fifth can be at most 18. On the right, *For sale now* lists everyone's
   current listings of that item, cheapest per item first, so you can compare. It shows how many you
   have and the lowest price on the board. Items that can't be traded (Bind on Pickup,
   quest, account-bound) can't be posted at all, and soulbound items can't be listed
