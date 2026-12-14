@@ -122,6 +122,18 @@ function Client:buildEnv()
   c.bags, c.bankItems, c.mailSlots, c.tradeSlots = c.bags or {}, c.bankItems or {}, {}, {}
   local function link(id) return id and ("|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[Item" .. id .. "]|h|r") end
   env.GetSendMailItemLink = function(i) return link(c.mailSlots[i]) end
+  -- c.mailCounts[i] / c.tradeCounts[i]: stack size in that slot (default: all in bags)
+  c.mailCounts, c.tradeCounts = {}, {}
+  env.GetSendMailItem = function(i)
+    local id = c.mailSlots[i]
+    if not id then return nil end
+    return "Item" .. id, id, 134400, c.mailCounts[i] or c.bags[id] or 1
+  end
+  env.GetTradePlayerItemInfo = function(i)
+    local id = c.tradeSlots[i]
+    if not id then return nil end
+    return "Item" .. id, 134400, c.tradeCounts[i] or c.bags[id] or 1
+  end
   env.SendMail = function() end
   env.GetTradePlayerItemLink = function(i) return link(c.tradeSlots[i]) end
   env.GetNumBuybackItems = function() return c.buyback and 1 or 0 end
@@ -453,9 +465,15 @@ T.mailSlots[1] = 2770
 T:fire("MAIL_SHOW")
 T:fire("MAIL_SEND_INFO_UPDATE")
 local W = T.BM.Inventory.warnings
-check(#W == 1 and W[1]:find("mail it"), "warning shown when a listed item is attached to mail")
+check(#W == 1 and W[1]:find("your listing drops to 4"), "warning shown when mailing more than the unlisted surplus")
 T:fire("MAIL_SEND_INFO_UPDATE")
-check(#W == 1, "warning shown once per item per mailbox visit")
+check(#W == 1, "the same attachment doesn't warn twice")
+T.mailSlots[1] = nil
+T:fire("MAIL_SEND_INFO_UPDATE")
+T.mailSlots[1] = 2770
+T:fire("MAIL_SEND_INFO_UPDATE")
+check(#W == 2, "taking it out and attaching it again warns again")
+T.mailCounts[1] = 4
 T.env.SendMail("Someone", "hi", "")
 T:fire("MAIL_SEND_SUCCESS")
 T.bags[2770] = 2
@@ -466,6 +484,22 @@ check(hs[#hs].count == 4 and hs[#hs].reason == "mailed", "the mailed part is rec
 T:fire("MAIL_CLOSED")
 advance(10)
 check(V.BM.Store:GetSeller(T.name).listings[tl.n].count == 6, "the new quantity reaches other players")
+
+-- 35 potions, 15 listed: mailing 20 is fine, 21 warns.
+T.bags[2795] = 35
+T:post(2795, 15, 10)
+local before = #W
+T.mailSlots[1], T.mailCounts[1] = nil, nil
+T.mailSlots[2], T.mailCounts[2] = 2795, 20
+T:fire("MAIL_SHOW")
+T:fire("MAIL_SEND_INFO_UPDATE")
+check(#W == before, "35 held, 15 listed: mailing 20 doesn't warn")
+T.mailCounts[2] = 21
+T:fire("MAIL_SEND_INFO_UPDATE")
+check(#W == before + 1 and W[#W]:find("your listing drops to 14"), "mailing 21 warns: your listing drops to 14")
+T.mailSlots[2], T.mailCounts[2] = nil, nil
+T:fire("MAIL_SEND_INFO_UPDATE")
+T:fire("MAIL_CLOSED")
 
 T.bags[2774] = 105
 local lt = T:post(2774, 105, 50)
@@ -510,7 +544,7 @@ T.env.BlackMarketDB.contacts.Buyer = { key = tr.key, time = 0 }
 T:fire("TRADE_SHOW")
 T.tradeSlots[1] = 2773
 T:fire("TRADE_PLAYER_ITEM_CHANGED", 1)
-check(W[#W]:find("marks the listing as sold"), "trading the contacted buyer says it will be marked sold")
+check(W[#W]:find("marks your listing as sold"), "trading the contacted buyer says it will be marked sold")
 T:fire("UI_INFO_MESSAGE", 0, "Trade complete.")
 T:fire("TRADE_CLOSED")
 T.bags[2773] = 2

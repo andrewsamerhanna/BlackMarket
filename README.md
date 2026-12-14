@@ -83,7 +83,10 @@ Losing items you didn't list changes nothing (hold 200, list 100, use 50: still 
 Splitting a stack doesn't count. The bank counts as of your last visit.
 
 You're warned first. A popup appears when you attach a listed item to mail, put it
-in a trade window, or place it in an auction house sell slot. Tooltips on listed
+in a trade window, or place it in an auction house sell slot, but only if it would
+leave you with fewer than you listed: with 35 potions and 15 listed, mailing 20 is
+quiet and mailing 21 warns that your listing drops to 14. It warns again each time
+you put the item back in or change the amount. Tooltips on listed
 items say they're listed, and while a vendor is open they warn that selling lowers
 the listed quantity. A vendor sale can't be intercepted before it happens, so you also get a
 chat warning when you open a vendor with listed items in your bags.

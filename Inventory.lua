@@ -15,7 +15,7 @@ local Inv = {}
 BM.Inventory = Inv
 
 local ctx = { merchant = false, mail = false, trade = false, auction = false, bank = false }
-local warned = {}          -- [context .. itemID] = true, reset when that window closes
+local warned = {}          -- [context .. itemID] = quantity we last warned about; cleared when the item leaves the window
 local tradePartner = nil
 local recent = { context = nil, partner = nil, untilTime = 0 } -- what just moved items out
 local lastHeld = {}        -- [itemID] = bags + bank at the last check
@@ -164,24 +164,55 @@ local function ShowWarning(msg)
   warnFrame:Show()
 end
 
-function Inv:Warn(context, itemID)
+-- Total listed for sale of an item across our listings.
+local function ListedTotal(itemID)
+  local n = 0
+  for _, l in ipairs(BM.Store:OwnListingsForItem(itemID)) do
+    if l.side == "S" then n = n + l.count end
+  end
+  return n
+end
+
+-- `count` of a listed item was just put in the mail, a trade or an auction.
+-- Warn only when that leaves fewer than are listed: with 35 held and 15
+-- listed, mailing 20 is fine and 21 warns. Items in a mail or trade slot are
+-- still in the bags until it goes through, so held still includes them.
+-- Warns again whenever the quantity changes or the item is put back in.
+function Inv:Warn(context, itemID, count)
   local l = ListedForSale(itemID)
   if not l then return end
+  count = count or 1
   local key = context .. itemID
-  if warned[key] then return end
-  warned[key] = true
+  local listed, held = ListedTotal(itemID), self:HeldCount(itemID)
+  local left = held - count
+  if left >= listed then warned[key] = nil return end
+  if warned[key] == count then return end
+  warned[key] = count
   local words = CONTEXT_WORDS[context]
+  local after = math.max(0, left)
   local msg
   if context == "trade" and tradePartner and BM.db.contacts[tradePartner]
     and BM.db.contacts[tradePartner].key == l.key then
-    msg = string.format("%s is listed for %s.\n\nCompleting this trade marks the listing as sold.",
-      ItemText(itemID), tradePartner)
+    msg = string.format("%s x%d is your listing for %s.\n\nCompleting this trade marks your listing as sold.",
+      ItemText(itemID), count, tradePartner)
   else
-    msg = string.format("%s is listed on the Black Market (x%d at %s each).\n\nIf you %s it, the listing drops to however many you have left.",
-      ItemText(itemID), l.count, U.MoneyPlain(l.price), words[1])
+    msg = string.format("You're about to %s %d of %s. You have %d and %d %s listed on the Black Market.\n\n%s",
+      words[1], count, ItemText(itemID), held, listed, listed == 1 and "is" or "are",
+      after == 0 and "If you do, your listing is removed."
+        or string.format("If you do, your listing drops to %d.", after))
   end
   ShowWarning(msg)
   BM:Print((msg:gsub("\n+", " ")))
+end
+
+-- The window no longer holds this item: placing it again warns again.
+local function ClearWarned(context, present)
+  for k in pairs(warned) do
+    if k:sub(1, #context) == context then
+      local id = tonumber(k:sub(#context + 1))
+      if not present[id] then warned[k] = nil end
+    end
+  end
 end
 
 local function Context()
@@ -254,21 +285,37 @@ end
 ----------------------------------------------------------------------
 -- Mail
 ----------------------------------------------------------------------
+-- Total of each item across all attachment slots, then warn per item.
 local function ScanMail()
+  local totals = {}
   for i = 1, (ATTACHMENTS_MAX_SEND or 12) do
     local link = GetSendMailItemLink and GetSendMailItemLink(i)
     local id = link and tonumber(link:match("item:(%d+)"))
-    if id then Inv:Warn("mail", id) end
+    if id then
+      local count = GetSendMailItem and select(4, GetSendMailItem(i))
+      totals[id] = (totals[id] or 0) + (count or 1)
+    end
   end
+  ClearWarned("mail", totals)
+  for id, count in pairs(totals) do Inv:Warn("mail", id, count) end
 end
 
 ----------------------------------------------------------------------
 -- Trade
 ----------------------------------------------------------------------
-local function ScanTradeSlot(slot)
-  local link = GetTradePlayerItemLink and GetTradePlayerItemLink(slot)
-  local id = link and tonumber(link:match("item:(%d+)"))
-  if id then Inv:Warn("trade", id) end
+-- Slot 7 is "will not be traded", so only 1-6 count.
+local function ScanTrade()
+  local totals = {}
+  for slot = 1, (MAX_TRADABLE_ITEMS or 6) do
+    local link = GetTradePlayerItemLink and GetTradePlayerItemLink(slot)
+    local id = link and tonumber(link:match("item:(%d+)"))
+    if id then
+      local count = GetTradePlayerItemInfo and select(3, GetTradePlayerItemInfo(slot))
+      totals[id] = (totals[id] or 0) + (count or 1)
+    end
+  end
+  ClearWarned("trade", totals)
+  for id, count in pairs(totals) do Inv:Warn("trade", id, count) end
 end
 
 ----------------------------------------------------------------------
@@ -279,8 +326,11 @@ end
 local function OnItemLock(bag, slot)
   if not ctx.auction or not bag or not slot then return end
   local info = C_Container and C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
-  if info and info.isLocked and info.itemID then
-    Inv:Warn("auction", info.itemID)
+  if not (info and info.itemID) then return end
+  if info.isLocked then
+    Inv:Warn("auction", info.itemID, info.stackCount or 1)
+  else
+    warned["auction" .. info.itemID] = nil -- taken back out: warn again next time
   end
 end
 
@@ -293,7 +343,7 @@ local function MerchantBanner()
     if Inv:BagCount(itemID) > 0 then n = n + 1 end
   end
   if n > 0 then
-    BM:Print(string.format("%d of the items in your bags %s listed on the Black Market. Selling them to this vendor lowers the listed quantity.",
+    BM:Print(string.format("%d of the items in your bags %s listed on the Black Market. Selling them to this vendor can lower your listing.",
       n, n == 1 and "is" or "are"))
   end
 end
@@ -307,7 +357,7 @@ local function AddTooltipLines(tooltip, itemID)
   if not l then return end
   tooltip:AddLine(string.format("Black Market: listed x%d at %s each", l.count, U.MoneyPlain(l.price)), 0.6, 0.4, 1)
   if ctx.merchant or ctx.mail or ctx.trade or ctx.auction then
-    tooltip:AddLine("Selling, mailing, trading or auctioning this lowers the listed quantity.", 1, 0.5, 0.2, true)
+    tooltip:AddLine("Selling, mailing, trading or auctioning more than you have unlisted lowers your listing.", 1, 0.5, 0.2, true)
   end
 end
 
@@ -373,7 +423,7 @@ function Inv:Init()
     tradePartner = BM.NormalizeName(UnitName("NPC"))
   end)
   BM:RegisterEvent("TRADE_CLOSED", function() Close("trade") end)
-  BM:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED", function(_, slot) if slot then ScanTradeSlot(slot) end end)
+  BM:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED", function() ScanTrade() end)
   BM:RegisterEvent("UI_INFO_MESSAGE", function(_, _, msg)
     if msg and ERR_TRADE_COMPLETE and msg == ERR_TRADE_COMPLETE then Remember("trade", tradePartner) end
   end)
