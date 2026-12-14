@@ -7,7 +7,7 @@ BM.UI = UI
 
 local ROWS = 12
 local ROW_H = 26
-local WIDTH, HEIGHT = 780, 470
+local WIDTH, HEIGHT = 880, 470
 
 local frame
 local panels = {}
@@ -67,15 +67,16 @@ end
 -- Listing rows (shared by Browse and My Listings)
 ----------------------------------------------------------------------
 local COLUMNS = {
-  { key = "item",   title = "Item",        width = 250 },
-  { key = "count",  title = "Qty",         width = 50 },
-  { key = "price",  title = "Price each",  width = 120, sort = "price" },
-  { key = "total",  title = "Total",       width = 120 },
-  { key = "seller", title = "Seller",      width = 120 },
-  { key = "age",    title = "Age",         width = 40, sort = "updated" },
+  { key = "item",   title = "Item",        width = 230 },
+  { key = "count",  title = "Qty",         width = 45 },
+  { key = "price",  title = "Price each",  width = 110, sort = "price" },
+  { key = "total",  title = "Total",       width = 110 },
+  { key = "seller", title = "Seller",      width = 120, mineTitle = "You have" },
+  { key = "age",    title = "Age",         width = 70, sort = "updated", mineTitle = "Status" },
 }
+-- Columns end at 685px; buttons sit in the remaining space on the right.
 
-local function CreateRow(parent, i, actionText)
+local function CreateRow(parent, i, actions)
   local row = CreateFrame("Button", nil, parent)
   row:SetSize(WIDTH - 40, ROW_H)
   row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
@@ -106,8 +107,16 @@ local function CreateRow(parent, i, actionText)
     x = x + col.width
   end
 
-  row.action = Button(row, actionText, 80, ROW_H - 4)
-  row.action:SetPoint("RIGHT", -2, 0)
+  -- actions: list of button labels, laid out right to left from the row's edge.
+  row.buttons = {}
+  local prevBtn
+  for j = #actions, 1, -1 do
+    local b = Button(row, actions[j], #actions > 1 and 52 or 80, ROW_H - 4)
+    if prevBtn then b:SetPoint("RIGHT", prevBtn, "LEFT", -2, 0) else b:SetPoint("RIGHT", -2, 0) end
+    row.buttons[j] = b
+    prevBtn = b
+  end
+  row.action = row.buttons[1]
 
   row:SetScript("OnEnter", function(self)
     if not self.listing then return end
@@ -120,15 +129,29 @@ local function CreateRow(parent, i, actionText)
     if not self.listing.verified then
       GameTooltip:AddLine("Relayed by another player. Confirm with the seller.", 0.6, 0.6, 0.6, true)
     end
+    if BM.Store:IsPending(self.listing) then
+      GameTooltip:AddLine("Pending: held for a buyer until " .. date("%H:%M %b %d", self.listing.pendingUntil) .. ".", 1, 0.82, 0, true)
+    end
     GameTooltip:Show()
   end)
   row:SetScript("OnLeave", function() GameTooltip:Hide() end)
   return row
 end
 
-local function FillRow(row, l)
+local function HaveText(l)
+  if l.side ~= "S" then return "|cff999999-|r" end
+  local bags = BM.Inventory:BagCount(l.itemID)
+  local bank, known = BM.Inventory:BankCount(l.itemID)
+  local text = "Bags " .. bags .. " · Bank " .. (known and bank or "?")
+  if bags + bank < l.count then return "|cffff4040" .. text .. "|r" end
+  return "|cff40ff40" .. text .. "|r"
+end
+
+local function FillRow(row, l, mine)
   row.listing = l
   if not l then row:Hide() return end
+  local pending = BM.Store:IsPending(l)
+  row:SetAlpha(pending and not mine and 0.6 or 1)
   row.icon:SetTexture(BM.Store:ItemIcon(l.itemID))
   row.cells.item:SetText(BM.Store:ItemLabel(l))
   row.cells.count:SetText(l.count)
@@ -136,20 +159,25 @@ local function FillRow(row, l)
   row.cells.total:SetText(U.Money(l.price * l.count))
   local seller = l.seller
   if not l.verified then seller = "|cff999999" .. seller .. "|r" end
-  row.cells.seller:SetText(seller)
-  row.cells.age:SetText(U.Age(l.updated))
+  row.cells.seller:SetText(mine and HaveText(l) or seller)
+  if pending then
+    local left = math.max(1, math.ceil((l.pendingUntil - U.Now()) / 3600))
+    row.cells.age:SetText("|cffffd000Pending " .. left .. "h|r")
+  else
+    row.cells.age:SetText(mine and (l.side == "S" and "For sale" or "Wanted") or U.Age(l.updated))
+  end
   row:Show()
 end
 
-local function CreateHeader(parent)
+local function CreateHeader(parent, mine)
   local x = 0
   for _, col in ipairs(COLUMNS) do
     local h = CreateFrame("Button", nil, parent)
     h:SetSize(col.width, 18)
     h:SetPoint("TOPLEFT", x, 0)
-    local fs = Label(h, col.title, "GameFontNormalSmall")
+    local fs = Label(h, mine and col.mineTitle or col.title, "GameFontNormalSmall")
     fs:SetPoint("LEFT", col.key == "item" and 0 or 0, 0)
-    if col.sort then
+    if col.sort and not mine then
       h:SetScript("OnClick", function()
         state.sort = col.sort
         state.page = 1
@@ -216,7 +244,7 @@ local function BuildBrowse(parent)
   body:SetSize(WIDTH - 40, ROWS * ROW_H)
   p.rows = {}
   for i = 1, ROWS do
-    local row = CreateRow(body, i, "Contact")
+    local row = CreateRow(body, i, { "Contact" })
     row.action:SetScript("OnClick", function() UI:Contact(row.listing) end)
     p.rows[i] = row
   end
@@ -291,8 +319,9 @@ local function BuildPost(parent)
   slot.icon:SetPoint("TOPLEFT", 3, -3)
   slot.icon:SetPoint("BOTTOMRIGHT", -3, 3)
   slot:RegisterForDrag("LeftButton")
-  slot:SetScript("OnReceiveDrag", TakeCursorItem)
+  slot:SetScript("OnReceiveDrag", function() if not post.editing then TakeCursorItem() end end)
   slot:SetScript("OnClick", function()
+    if post.editing then return end
     if GetCursorInfo() then TakeCursorItem() else SetPostItem(nil) end
   end)
   slot:SetScript("OnEnter", function(self)
@@ -368,13 +397,22 @@ local function BuildPost(parent)
     if qty < 1 then return BM:Print("Quantity must be at least 1.") end
     if price < 1 then return BM:Print("Set a price.") end
     local side = p.sideBuy:GetChecked() and "B" or "S"
-    BM.Store:Post(post.itemID, qty, price, side, p.note:GetText())
-    BM:Print("Listed " .. (ItemLink(post.itemID) or post.itemID) .. " x" .. qty .. " at " .. U.Money(price) .. " each.")
-    p.qty:SetText("")
-    p.note:SetText("")
-    SetPostItem(nil)
+    if post.editing then
+      BM.Store:Update(post.editing.n, qty, price, p.note:GetText(), side)
+      BM:Print("Relisted " .. (ItemLink(post.itemID) or post.itemID) .. " x" .. qty .. " at " .. U.Money(price) .. " each.")
+    else
+      BM.Store:Post(post.itemID, qty, price, side, p.note:GetText())
+      BM:Print("Listed " .. (ItemLink(post.itemID) or post.itemID) .. " x" .. qty .. " at " .. U.Money(price) .. " each.")
+    end
+    UI:EndEdit()
     UI:ShowTab("mine")
   end)
+
+  p.cancelEdit = Button(p, "Cancel edit", 110, 26)
+  p.cancelEdit:SetPoint("LEFT", p.postButton, "RIGHT", 8, 0)
+  p.cancelEdit:SetScript("OnClick", function() UI:EndEdit() UI:ShowTab("mine") end)
+  p.cancelEdit:Hide()
+  p.UpdateTotal = UpdateTotal
 
   panels.post = p -- SetPostItem reads panels.post, so register before first use
   SetPostItem(nil)
@@ -382,11 +420,44 @@ local function BuildPost(parent)
   return p
 end
 
+-- Edit: reuse the Post tab, prefilled, with the item locked.
+function UI:BeginEdit(l)
+  local p = panels.post
+  post.editing = l
+  p.qty:SetText(l.count)
+  SetPostItem(l.itemID)
+  p.gold:SetText(math.floor(l.price / 10000))
+  p.silver:SetText(math.floor(l.price / 100) % 100)
+  p.copper:SetText(l.price % 100)
+  p.note:SetText(l.note or "")
+  p.sideSell:SetChecked(l.side == "S")
+  p.sideBuy:SetChecked(l.side == "B")
+  p.postButton:SetText("Save and relist")
+  p.cancelEdit:Show()
+  p.UpdateTotal()
+  self:ShowTab("post")
+end
+
+function UI:EndEdit()
+  local p = panels.post
+  post.editing = nil
+  p.qty:SetText("")
+  p.gold:SetText("")
+  p.silver:SetText("")
+  p.copper:SetText("")
+  p.note:SetText("")
+  p.sideSell:SetChecked(true)
+  p.sideBuy:SetChecked(false)
+  p.postButton:SetText("Post listing")
+  p.cancelEdit:Hide()
+  SetPostItem(nil)
+end
+
 -- Shift-click an item in your bags while the Post tab is open.
 local function HookBagClicks()
   if not HandleModifiedItemClick then return end
   hooksecurefunc("HandleModifiedItemClick", function(link)
-    if not (frame and frame:IsShown() and state.tab == "post" and IsShiftKeyDown()) then return end
+    if not (frame and frame:IsShown() and state.tab == "post" and IsShiftKeyDown()) or post.editing then return end
     local id = link and tonumber(link:match("item:(%d+)"))
     if id then
       SetPostItem(id)
@@ -401,25 +472,52 @@ end
 local function BuildMine(parent)
   local p = CreateFrame("Frame", nil, parent)
   p:SetAllPoints()
-  p.title = Label(p, "Your listings stay up as long as you log in at least every 14 days.", "GameFontHighlightSmall")
+  p.title = Label(p, "Listings stay up while you log in at least every 14 days. Mailing, trading, auctioning or vendoring a listed item cancels its listing.", "GameFontHighlightSmall")
   p.title:SetPoint("TOPLEFT", 14, -10)
 
   local list = CreateFrame("Frame", nil, p)
   list:SetPoint("TOPLEFT", 14, -36)
   list:SetSize(WIDTH - 40, 18 + ROWS * ROW_H)
-  CreateHeader(list)
+  CreateHeader(list, true)
   local body = CreateFrame("Frame", nil, list)
   body:SetPoint("TOPLEFT", 0, -20)
   body:SetSize(WIDTH - 40, ROWS * ROW_H)
   p.rows = {}
   for i = 1, ROWS do
-    local row = CreateRow(body, i, "Remove")
-    row.action:SetScript("OnClick", function()
-      if row.listing then
-        BM.Store:Remove(row.listing.n)
-        UI:Refresh()
-      end
+    local row = CreateRow(body, i, { "Sold", "Pending", "Edit" })
+    row.buttons[1]:SetScript("OnClick", function()
+      local l = row.listing
+      if not l then return end
+      BM.Store:Remove(l.n, "sold")
+      BM:Print("Marked " .. BM.Store:ItemLabel(l) .. " x" .. l.count .. " as sold. It's off the market.")
+      UI:Refresh()
     end)
+    row.buttons[2]:SetScript("OnClick", function()
+      local l = row.listing
+      if not l then return end
+      local on = not BM.Store:IsPending(l)
+      BM.Store:SetPending(l.n, on)
+      BM:Print(on and ("Holding " .. BM.Store:ItemLabel(l) .. " as pending for 24 hours. It goes back on sale after that.")
+        or ("Released " .. BM.Store:ItemLabel(l) .. ". It's back on sale."))
+      UI:Refresh()
+    end)
+    row.buttons[3]:SetScript("OnClick", function()
+      if row.listing then UI:BeginEdit(row.listing) end
+    end)
+    for _, b in ipairs(row.buttons) do
+      b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        local tips = {
+          Sold = "Mark as sold and take it off the market.",
+          Pending = "Hold it for a buyer for up to 24 hours. Other players see it as pending.",
+          Release = "Put it back on sale now.",
+          Edit = "Change the quantity, price or note and relist it.",
+        }
+        GameTooltip:SetText(tips[self:GetText()] or "", 1, 1, 1, 1, true)
+        GameTooltip:Show()
+      end)
+      b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     p.rows[i] = row
   end
   list:EnableMouseWheel(true)
@@ -462,7 +560,11 @@ function UI:Refresh()
     local list = BM.Store:ListingsFor(BM:Me())
     local page, pages, offset = Paginate(list, state.minePage)
     state.minePage = page
-    for i = 1, ROWS do FillRow(p.rows[i], list[offset + i]) end
+    for i = 1, ROWS do
+      local l = list[offset + i]
+      FillRow(p.rows[i], l, true)
+      if l then p.rows[i].buttons[2]:SetText(BM.Store:IsPending(l) and "Release" or "Pending") end
+    end
     p.pager:Set(page, pages)
   end
   local st = BM.Store:Stats()
@@ -473,6 +575,7 @@ function UI:Refresh()
 end
 
 function UI:ShowTab(name)
+  if name ~= "post" and post.editing then self:EndEdit() end
   state.tab = name
   for k, p in pairs(panels) do p:SetShown(k == name) end
   for k, t in pairs(tabs) do t:SetEnabled(k ~= name) end
@@ -542,6 +645,7 @@ end
 BM:On("LISTING_CHANGED", function() UI:QueueRefresh() end)
 BM:On("STORE_PRUNED", function() UI:QueueRefresh() end)
 BM:On("SYNC_STATE", function() UI:QueueRefresh() end)
+BM:On("INVENTORY_CHANGED", function() UI:QueueRefresh() end)
 BM:RegisterEvent("GET_ITEM_INFO_RECEIVED", function() UI:QueueRefresh() end)
 
 -- Addon compartment (minimap addon menu), if this client has one.
