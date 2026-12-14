@@ -588,7 +588,11 @@ end
 
 local function SetPostItem(itemID)
   local p = panels.post
-  if itemID ~= post.itemID then post.priceTyped = false end
+  if itemID ~= post.itemID then
+    post.priceTyped = false
+    -- Quantity starts at 1 for every new item; Max or typing changes it.
+    if itemID and not post.editing then p.qty:SetText("1") end
+  end
   post.itemID = itemID
   local ahPrice = UpdateAHPrice(p, itemID)
   -- Fill the price from the auction house unless the player typed one or is
@@ -613,7 +617,6 @@ local function SetPostItem(itemID)
   local inBank, bankKnown = BM.Inventory:BankCount(itemID)
   local exceptN = post.editing and post.editing.n
   local avail, _, listed = BM.Inventory:Available(itemID, exceptN)
-  if (tonumber(p.qty:GetText()) or 0) < 1 then p.qty:SetText(math.max(1, BM.Inventory:MaxToList(itemID, exceptN))) end
   local lowest
   for _, l in ipairs(BM.Store:Query({ side = "S" })) do
     if l.itemID == itemID and l.seller ~= BM:Me() and (not lowest or l.price < lowest) then lowest = l.price end
