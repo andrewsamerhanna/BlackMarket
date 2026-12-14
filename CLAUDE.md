@@ -1,0 +1,17 @@
+# Black Market
+
+WoW: Forever addon: a player-to-player trade board synced between clients over a
+hidden addon channel, with whisper and guild fallback. README.md covers design and the wire format.
+
+## Roadmap
+- v0.9 beta: direct trades (this code).
+- v1.0: craft requests. Crafters bid a fee. Add as listing kind "craft"; old clients already relay unknown kinds.
+- v2.0: bot detection (flag sellers posting impossible farm volumes). Subscribe to BM:On("LISTING_CHANGED").
+
+## Rules
+- Plain Lua + FrameXML, no libraries, interface 16001.
+- Andrew tests in game; you can't. When something needs an in-game check, stop and
+  say exactly what to do and what to report back.
+- Run `lua5.1 tests/sim.lua` after any change to Util, Store, Comm or Sync.
+- Breaking wire changes bump BM.PROTOCOL. Additive changes go in trailing fields.
+- Small commits with clear messages, one per working step. Don't push.
