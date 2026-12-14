@@ -113,6 +113,7 @@ local function InitDB()
   db.history = db.history or {}   -- our removed listings: { itemID, count, price, side, reason, time }
   db.wireNames = db.wireNames or {} -- [UnitName] = name as it arrives in addon messages
   db.bank = db.bank or {}         -- [character] = { [itemID] = count } as of the last bank visit
+  db.inquiries = db.inquiries or {} -- [own listing n] = { { name, first, last, times, msg }, ... } oldest first
   db.ah = db.ah or {}             -- last auction house scan: prices, scannedAt, items, listings, lastReplicate
   db.ah.prices = db.ah.prices or {} -- [itemID] = lowest buyout per unit (copper)
   -- Future migrations go here: if db.schema < 2 then ... db.schema = 2 end
@@ -175,6 +176,7 @@ BM:RegisterEvent("PLAYER_LOGIN", function()
   BM.Sync:Init()
   BM.Inventory:Init()
   BM.AHScan:Init()
+  BM.Inquiries:Init()
   BM.Minimap:Init()
 end)
 

@@ -61,6 +61,14 @@ The window works like the auction house.
     relist it. The edit screen also has *Cancel listing*.
   - *Cancel* takes it down. Click it twice to confirm.
 
+  When someone whispers you about a listing (the *Contact* button sends the item link,
+  quantity and price), the listing gets an *N asked* button. Click it (or the row) to
+  show everyone who contacted you about it underneath, oldest first, with when they
+  first asked, how many messages they sent and their last message. *Whisper* opens a
+  reply. This works even if the other player doesn't have the addon, as long as their
+  whisper links the item. With several listings of one item, the price in the whisper
+  picks the listing. The list is kept until the listing is gone.
+
 ### Protecting your listings
 
 Listings follow what you actually hold, so nobody contacts you about something you

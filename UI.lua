@@ -17,7 +17,8 @@ local frame
 local panels = {}
 local tabs = {}
 local state = { tab = "browse", side = "S", sort = "updated", text = "", page = 1, minePage = 1,
-  cat = nil, catOffset = 0, minLevel = nil, maxLevel = nil, quality = nil }
+  cat = nil, catOffset = 0, minLevel = nil, maxLevel = nil, quality = nil,
+  expanded = {} } -- [own listing n] = true while its contacts are shown in My Listings
 
 ----------------------------------------------------------------------
 -- Small widget helpers
@@ -863,6 +864,56 @@ end
 ----------------------------------------------------------------------
 -- My listings
 ----------------------------------------------------------------------
+local ITEM_CELL_W = COLUMNS[1].width - ROW_H - 6
+
+-- A listing row in My Listings, with its "N asked" toggle.
+local function FillMineListing(row, l)
+  row.contact, row.contactListing = nil, nil
+  row.cells.item:SetWidth(ITEM_CELL_W)
+  FillRow(row, l, true)
+  for j = 1, 4 do row.buttons[j]:Show() end
+  row.buttons[1]:SetText(l.side == "B" and "Filled" or "Sold")
+  row.buttons[2]:SetText(BM.Store:IsPending(l) and "Release" or "Pending")
+  row.buttons[4]:SetText(row.confirmKey == l.key and "Sure?" or "Cancel")
+  local n = BM.Inquiries:Count(l)
+  if n > 0 then
+    row.expand:SetText(state.expanded[l.n] and "Hide" or (n .. " asked"))
+    row.expand:Show()
+  else
+    row.expand:Hide()
+  end
+end
+
+-- One player who contacted you, indented under the listing.
+local function FillMineContact(row, l, c, i)
+  row.listing, row.contact, row.contactListing = nil, c, l
+  row:SetAlpha(1)
+  row.icon:SetTexture(nil)
+  for _, fs in pairs(row.cells) do fs:SetText("") end
+  row.cells.item:SetWidth(600)
+  local when = "first contacted " .. U.Age(c.first) .. " ago"
+  if (c.times or 1) > 1 then when = when .. ", " .. c.times .. " messages, last " .. U.Age(c.last) .. " ago" end
+  local msg = (c.msg or ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  row.cells.item:SetText(string.format("    %d.  |cffffffff%s|r   |cff999999%s|r   |cffbbbbbb%s|r", i, c.name, when, msg))
+  row.buttons[1]:SetText("Whisper")
+  row.buttons[1]:Show()
+  for j = 2, 4 do row.buttons[j]:Hide() end
+  row.expand:Hide()
+  row:Show()
+end
+
+-- Listings, each followed by its contacts when expanded.
+local function MineEntries()
+  local out = {}
+  for _, l in ipairs(BM.Store:ListingsFor(BM:Me())) do
+    out[#out + 1] = { l = l }
+    if state.expanded[l.n] then
+      for i, c in ipairs(BM.Inquiries:List(l)) do out[#out + 1] = { l = l, c = c, i = i } end
+    end
+  end
+  return out
+end
+
 local function BuildMine(parent)
   local p = CreateFrame("Frame", nil, parent)
   p:SetAllPoints()
@@ -880,6 +931,12 @@ local function BuildMine(parent)
   for i = 1, ROWS do
     local row = CreateRow(body, i, { "Sold", "Pending", "Edit", "Cancel" }, WIDTH - 40, { 50, 64, 44, 58 })
     row.buttons[1]:SetScript("OnClick", function()
+      if row.contact then
+        local l = row.contactListing
+        OpenWhisper(row.contact.name, string.format("Hi! About the %s x%d on the Black Market: ",
+          ItemLink(l.itemID) or BM.Store:ItemLabel(l), l.count))
+        return
+      end
       local l = row.listing
       if not l then return end
       if l.side == "B" then
@@ -918,12 +975,46 @@ local function BuildMine(parent)
           Pending = "Hold it for a buyer for up to 24 hours. Other players see it as pending.",
           Release = "Put it back on sale now.",
           Edit = "Change the quantity, price or note and relist it.",
+          Whisper = "Whisper this player.",
         }
         GameTooltip:SetText(tips[self:GetText()] or "", 1, 1, 1, 1, true)
         GameTooltip:Show()
       end)
       b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
+    -- "3 asked": shows or hides who contacted you about this listing.
+    row.expand = Button(row, "", 56, ROW_H - 4, true)
+    row.expand:SetPoint("RIGHT", row.buttons[1], "LEFT", -8, 0)
+    local function Toggle()
+      local l = row.listing
+      if not l or BM.Inquiries:Count(l) == 0 then return end
+      state.expanded[l.n] = not state.expanded[l.n] or nil
+      UI:Refresh()
+    end
+    row.expand:SetScript("OnClick", Toggle)
+    row:SetScript("OnClick", Toggle)
+    row.expand:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText("Players who contacted you about this listing, oldest first. Click to show or hide them.", 1, 1, 1, 1, true)
+      GameTooltip:Show()
+    end)
+    row.expand:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- Contact rows have no listing, so the item tooltip doesn't show; show the message instead.
+    row:HookScript("OnEnter", function(self)
+      local c = self.contact
+      if not c then return end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetText(c.name, 1, 1, 1)
+      GameTooltip:AddLine("First contacted you " .. date("%H:%M %b %d", c.first), 0.8, 0.8, 0.8)
+      if (c.times or 1) > 1 then
+        GameTooltip:AddLine(c.times .. " messages, the last " .. date("%H:%M %b %d", c.last), 0.8, 0.8, 0.8)
+      end
+      if c.msg ~= "" then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(c.msg, 1, 1, 1, true)
+      end
+      GameTooltip:Show()
+    end)
     p.rows[i] = row
   end
   list:EnableMouseWheel(true)
@@ -983,17 +1074,18 @@ function UI:Refresh()
     panels.post.compare:Fill(post.itemID) -- new listings may have arrived
   elseif state.tab == "mine" then
     local p = panels.mine
-    local list = BM.Store:ListingsFor(BM:Me())
+    local list = MineEntries()
     local page, pages, offset = Paginate(list, state.minePage)
     state.minePage = page
     for i = 1, ROWS do
-      local l = list[offset + i]
-      FillRow(p.rows[i], l, true)
-      local row = p.rows[i]
-      if l then
-        row.buttons[1]:SetText(l.side == "B" and "Filled" or "Sold")
-        row.buttons[2]:SetText(BM.Store:IsPending(l) and "Release" or "Pending")
-        row.buttons[4]:SetText(row.confirmKey == l.key and "Sure?" or "Cancel")
+      local e, row = list[offset + i], p.rows[i]
+      if not e then
+        row.contact, row.contactListing = nil, nil
+        FillRow(row, nil)
+      elseif e.c then
+        FillMineContact(row, e.l, e.c, e.i)
+      else
+        FillMineListing(row, e.l)
       end
     end
     p.pager:Set(page, pages)
@@ -1126,6 +1218,7 @@ BM:On("STORE_PRUNED", function() UI:QueueRefresh() end)
 BM:On("SYNC_STATE", function() UI:QueueRefresh() end)
 BM:On("INVENTORY_CHANGED", function() UI:QueueRefresh() end)
 BM:On("AH_SCAN_STATE", function() UI:QueueRefresh() end)
+BM:On("INQUIRY", function() UI:QueueRefresh() end)
 -- A finished scan updates the Post tab, and fills the price if it's still untouched.
 BM:On("AH_SCAN_DONE", function()
   if panels.post then SetPostItem(post.itemID) end

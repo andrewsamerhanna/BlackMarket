@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "UI.lua", "Minimap.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "UI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -643,6 +643,7 @@ for i = 1, 1200 do A.ahRows[#A.ahRows + 1] = { 5000 + (i % 7), 1, 1000 + i } end
 A.BM.UI:Open("post") -- the open Post tab updates when the scan finishes
 Scan:Start()
 check(Scan:GetState() == "waiting", "Scan AH arms the reader")
+check(Scan.starting == false, "the 'Black Market started this scan' flag is cleared after the call")
 local steps = 0
 while Scan:Step(0.25) and steps < 2000 do advance(0.25) steps = steps + 1 end
 check(Scan:GetState() == "idle", "scan finishes (" .. steps .. " steps)")
@@ -658,6 +659,44 @@ A:fire("AUCTION_HOUSE_CLOSED")
 A:logout()
 A:login()
 check(A.BM.AHScan:LowestPrice(2318) == 18, "prices survive a reload")
+
+print("13. Contacts: who whispered about each listing, oldest first")
+local Se = Client.new("Selma")
+Se:login()
+local Inq = Se.BM.Inquiries
+local cheap = Se:post(2318, 20, 50)
+local dear = Se:post(2318, 10, 90)
+local req = Se.BM.Store:Post(2318, 5, 40, "B", "")
+local function link(id) return "|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[Item" .. id .. "]|h|r" end
+local function ask(verb, count, price) -- the Contact button's text
+  return string.format("Hi! I'd like to %s %s x%d at %s each, from your Black Market listing.", verb, link(2318), count, price)
+end
+Se:fire("CHAT_MSG_WHISPER", ask("buy", 10, "90c"), "Bob Stone")
+advance(60)
+Se:fire("CHAT_MSG_WHISPER", ask("buy", 10, "90c"), "Cy Vale")
+advance(60)
+Se:fire("CHAT_MSG_WHISPER", "is this still up? " .. link(2318) .. " I can buy", "Bob Stone")
+Se:fire("CHAT_MSG_WHISPER", ask("sell you", 5, "40c"), "Dee Moss")
+Se:fire("CHAT_MSG_WHISPER", "hello there", "Eve Rook")
+Se:fire("CHAT_MSG_WHISPER", "want " .. link(9999) .. "?", "Eve Rook")
+local dl = Inq:List(dear)
+check(#dl == 2 and dl[1].name == "Bob Stone" and dl[2].name == "Cy Vale", "price in the whisper picks the listing; oldest contact first")
+check(#Inq:List(cheap) == 1 and Inq:List(cheap)[1].name == "Bob Stone", "a whisper with only the item link goes to the oldest sale listing")
+check(dl[1].times == 1, "a later message about another listing doesn't change this one")
+check(#Inq:List(req) == 1 and Inq:List(req)[1].name == "Dee Moss", "'sell you' goes to the request")
+Se:fire("CHAT_MSG_WHISPER", ask("buy", 10, "90c"), "Bob Stone")
+check(Inq:List(dear)[1].times == 2 and Inq:List(dear)[1].name == "Bob Stone", "asking again counts, and keeps their place")
+local ui13_ok, ui13_err = pcall(function()
+  local UI = Se.BM.UI
+  UI:Open("mine")
+  Se.BM.UI:Refresh()
+end)
+check(ui13_ok, "My Listings draws listings with contacts" .. (ui13_ok and "" or (": " .. tostring(ui13_err))))
+Se.BM.Store:Remove(dear.n, "sold")
+check(#Inq:List(dear) == 0, "contacts are forgotten when the listing goes")
+Se:logout()
+Se:login()
+check(#Se.BM.Inquiries:List(cheap) == 1, "contacts survive a reload")
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",
