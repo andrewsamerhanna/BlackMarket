@@ -10,6 +10,7 @@
 --   R seller have          "send me this seller's listings with seq > have" whisper
 --   E seller seq full n    end of an R reply; full=1 means replace          whisper or broadcast
 --   Y seller seq           to a seller: "I hold you at a higher seq"        whisper
+--   A flag                 presence: 1 AFK, 0 here, 2 logging out          broadcast
 --
 -- Flow: owners broadcast each change once. Peers compare digests every few
 -- minutes (with suppression so a busy channel isn't flooded), then pull only
@@ -138,6 +139,7 @@ local handlers = {}
 handlers.H = function(f, dist, sender)
   local seller, seq = BM.NormalizeName(f[3]), U.ToInt(f[4], 0)
   if seller ~= sender then return end
+  BM.Presence:OnHello(sender)
   local s = BM.Store:GetSeller(seller, true)
   s.lastSeen = U.Now()
   local mine = s.seq
@@ -272,6 +274,11 @@ handlers.B = function(f, dist, sender)
       if pulls >= MAX_PULLS_PER_ROUND then break end
     end
   end
+end
+
+-- Presence: "A^v^flag", 1 = AFK, 0 = here, 2 = logging out (see Presence.lua).
+handlers.A = function(f, dist, sender)
+  BM.Presence:OnAway(sender, f[3])
 end
 
 function Sync:OnMessage(body, dist, sender)

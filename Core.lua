@@ -177,6 +177,7 @@ BM:RegisterEvent("PLAYER_LOGIN", function()
   BM.Inventory:Init()
   BM.AHScan:Init()
   BM.Inquiries:Init()
+  BM.Presence:Init()
   BM.Minimap:Init()
 end)
 

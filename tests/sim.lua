@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "UI.lua", "Minimap.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "UI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -697,6 +697,48 @@ check(#Inq:List(dear) == 0, "contacts are forgotten when the listing goes")
 Se:logout()
 Se:login()
 check(#Se.BM.Inquiries:List(cheap) == 1, "contacts survive a reload")
+
+print("14. Presence: online, AFK, offline")
+local Pa = Client.new("Pam")
+local Qu = Client.new("Quin")
+Pa:login() Qu:login()
+advance(120)
+local P = Qu.BM.Presence
+check(P:Status("Pam") == "online", "a player we hear from is online")
+local afkFlag = false
+Pa.env.UnitIsAFK = function() return afkFlag end
+afkFlag = true
+Pa:fire("PLAYER_FLAGS_CHANGED", "player")
+advance(5)
+check(P:Status("Pam") == "afk", "going AFK shows orange for others")
+afkFlag = false
+Pa:fire("PLAYER_FLAGS_CHANGED", "player")
+advance(5)
+check(P:Status("Pam") == "online", "coming back shows green again")
+advance(60 * 60)
+check(P:Status("Pam") == "online", "an idle player stays online through heartbeats")
+Pa:logout()
+advance(20 * 60)
+check(P:Status("Pam") == "offline", "a player who left goes offline after a while")
+check(P:Describe("Pam"):match("^Offline %(last seen") ~= nil, "offline says when they were last seen")
+Qu:fire("CHAT_MSG_WHISPER", "hi", "Rex Noaddon")
+check(P:Status("Rex Noaddon") == "online", "a whisper from a player without the addon shows them online")
+Qu:fire("CHAT_MSG_AFK", "Away", "Rex Noaddon")
+check(P:Status("Rex Noaddon") == "afk", "their AFK auto-reply shows AFK")
+Qu:fire("CHAT_MSG_SYSTEM", "No player named 'Rex Noaddon' is currently playing.")
+check(P:Status("Rex Noaddon") == "offline", "'no player named' shows offline")
+check(P:Status("Stranger Danger") == nil and P:Colorize("Stranger Danger") == "Stranger Danger", "unknown players keep a plain name")
+Pa:login()
+advance(30)
+check(P:Status("Pam") == "online", "logging back in shows online")
+Pa:fire("PLAYER_LOGOUT")
+advance(1)
+Pa:logout()
+check(P:Status("Pam") == "offline", "logging out shows offline straight away")
+Pa:login()
+advance(30)
+local ui14_ok, ui14_err = pcall(function() Qu.BM.UI:Open("browse") Qu.BM.UI:Refresh() end)
+check(ui14_ok, "Browse colours names without errors" .. (ui14_ok and "" or (": " .. tostring(ui14_err))))
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",

@@ -138,6 +138,7 @@ end
 
 -- Reach as many peers as we can with one small message.
 function Comm:Broadcast(body, prio)
+  self.lastBroadcast = GetTime_() -- Presence skips its heartbeat while we're talking anyway
   if self:ChannelUsable() then
     return self:Send("CHANNEL", nil, body, prio)
   end

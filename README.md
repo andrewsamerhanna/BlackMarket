@@ -93,9 +93,19 @@ Only *for sale* listings are affected. Requests are left alone.
 When a trade window opens with someone whose listing you contacted, the addon prints
 what they listed so you can check the price.
 
-Grey seller names mean another player relayed the listing while the seller was
-offline. They're almost always accurate, but confirm with the seller before you
-pay.
+Player names are coloured by status in Browse, the Post tab's *For sale now* list and
+the contacts under your listings: **green** online, **orange** AFK, **red** offline.
+Hover a row to see it in words, with when an offline player was last seen. Status
+comes from Black Market's own sync traffic (plus a tiny "still here" message every
+9 minutes from a player who has been quiet, and an AFK message when they go AFK or
+come back), so it's accurate for players with the addon to within about 12 minutes.
+For a contact without the addon, a whisper from them shows them online, the game's
+AFK auto-reply shows AFK, and "No player named ... is currently playing" shows
+offline; until one of those happens their name stays white.
+
+A `*` after a seller's name means another player relayed the listing while the
+seller was away. Relayed listings are almost always accurate, but confirm with the
+seller before you pay.
 
 The coin button on the minimap opens the board (right-click opens My Listings).
 Drag it to move it around the minimap edge; its spot is saved per character.

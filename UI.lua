@@ -167,8 +167,12 @@ local function CreateRow(parent, i, actions, width, widths)
       GameTooltip:AddLine(" ")
       GameTooltip:AddLine("Note: " .. self.listing.note, 1, 1, 1, true)
     end
+    local who = self.listing.seller
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine((self.listing.side == "B" and "Requester: " or "Seller: ") .. who .. "  ·  " .. BM.Presence:Describe(who),
+      BM.Presence:Color(who))
     if not self.listing.verified then
-      GameTooltip:AddLine("Relayed by another player. Confirm with the seller.", 0.6, 0.6, 0.6, true)
+      GameTooltip:AddLine("* Relayed by another player while the seller was away. Confirm with the seller.", 0.6, 0.6, 0.6, true)
     end
     if BM.Store:IsPending(self.listing) then
       GameTooltip:AddLine("Pending: held for a buyer until " .. date("%H:%M %b %d", self.listing.pendingUntil) .. ".", 1, 0.82, 0, true)
@@ -198,8 +202,8 @@ local function FillRow(row, l, mine)
   row.cells.count:SetText(l.count)
   row.cells.price:SetText(U.Money(l.price))
   row.cells.total:SetText(U.Money(l.price * l.count))
-  local seller = l.seller
-  if not l.verified then seller = "|cff999999" .. seller .. "|r" end
+  -- Name coloured by status: green online, orange AFK, red offline. * = relayed.
+  local seller = BM.Presence:Colorize(l.seller) .. (l.verified and "" or "|cff999999*|r")
   row.cells.seller:SetText(mine and HaveText(l) or seller)
   if pending then
     local left = math.max(1, math.ceil((l.pendingUntil - U.Now()) / 3600))
@@ -550,7 +554,8 @@ local function BuildCompare(p)
       local l = list[self.offset + i]
       if l then
         local pending = BM.Store:IsPending(l)
-        local who = l.seller == me and "|cff40ff40You|r" or (l.verified and l.seller or ("|cff999999" .. l.seller .. "|r"))
+        local who = l.seller == me and BM.Presence:Colorize(me, "You")
+          or (BM.Presence:Colorize(l.seller) .. (l.verified and "" or "|cff999999*|r"))
         row.cells.seller:SetText(who .. (pending and " |cffffd000(pending)|r" or ""))
         row.cells.count:SetText(l.count)
         row.cells.price:SetText(U.Money(l.price))
@@ -894,7 +899,8 @@ local function FillMineContact(row, l, c, i)
   local when = "first contacted " .. U.Age(c.first) .. " ago"
   if (c.times or 1) > 1 then when = when .. ", " .. c.times .. " messages, last " .. U.Age(c.last) .. " ago" end
   local msg = (c.msg or ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-  row.cells.item:SetText(string.format("    %d.  |cffffffff%s|r   |cff999999%s|r   |cffbbbbbb%s|r", i, c.name, when, msg))
+  local name = BM.Presence:Status(c.name) and BM.Presence:Colorize(c.name) or ("|cffffffff" .. c.name .. "|r")
+  row.cells.item:SetText(string.format("    %d.  %s   |cff999999%s|r   |cffbbbbbb%s|r", i, name, when, msg))
   row.buttons[1]:SetText("Whisper")
   row.buttons[1]:Show()
   for j = 2, 4 do row.buttons[j]:Hide() end
@@ -1004,7 +1010,8 @@ local function BuildMine(parent)
       local c = self.contact
       if not c then return end
       GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      GameTooltip:SetText(c.name, 1, 1, 1)
+      GameTooltip:SetText(c.name, BM.Presence:Color(c.name))
+      GameTooltip:AddLine(BM.Presence:Describe(c.name), BM.Presence:Color(c.name))
       GameTooltip:AddLine("First contacted you " .. date("%H:%M %b %d", c.first), 0.8, 0.8, 0.8)
       if (c.times or 1) > 1 then
         GameTooltip:AddLine(c.times .. " messages, the last " .. date("%H:%M %b %d", c.last), 0.8, 0.8, 0.8)
@@ -1219,6 +1226,7 @@ BM:On("SYNC_STATE", function() UI:QueueRefresh() end)
 BM:On("INVENTORY_CHANGED", function() UI:QueueRefresh() end)
 BM:On("AH_SCAN_STATE", function() UI:QueueRefresh() end)
 BM:On("INQUIRY", function() UI:QueueRefresh() end)
+BM:On("PRESENCE_CHANGED", function() UI:QueueRefresh() end)
 -- A finished scan updates the Post tab, and fills the price if it's still untouched.
 BM:On("AH_SCAN_DONE", function()
   if panels.post then SetPostItem(post.itemID) end
