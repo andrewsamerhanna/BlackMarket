@@ -31,8 +31,33 @@ The window works like the auction house.
 - **Post**: drop an item on the slot or Shift-click it in your bags, then set the
   quantity and the price per item, and click *Post listing*. It shows how many you
   have and the lowest price on the board.
-- **My Listings** shows what you have up. *Remove* takes a listing down everywhere
-  (use it when the item sells).
+- **My Listings** shows what you have up, with how many of each item are in your bags
+  and bank (red when you don't have enough). The bank count is from your last bank
+  visit. Each listing has three buttons:
+  - *Sold* takes it off the market everywhere.
+  - *Pending* holds it for a buyer. Other players see it greyed out as pending, and
+    it goes back on sale by itself after 24 hours. *Release* ends the hold early.
+  - *Edit* reopens it in the Post tab so you can change the quantity, price or note and
+    relist it.
+
+### Protecting your listings
+
+If a listed item leaves your inventory, its listing is cancelled automatically, so
+nobody contacts you about something you no longer have. This applies when you:
+
+- send it in the mail,
+- complete a trade with it (if the other player is the one who contacted you about
+  it, the listing is marked sold instead),
+- post it on the auction house,
+- sell it to a vendor.
+
+You're warned first. A popup appears when you attach a listed item to mail, put it
+in a trade window, or place it in an auction house sell slot. Tooltips on listed
+items say they're listed, and while a vendor is open they warn that selling cancels
+the listing. A vendor sale can't be intercepted before it happens, so you also get a
+chat warning when you open a vendor with listed items in your bags.
+
+Only *for sale* listings are affected. *Wanted* listings are left alone.
 
 When a trade window opens with someone whose listing you contacted, the addon prints
 what they listed so you can check the price.
