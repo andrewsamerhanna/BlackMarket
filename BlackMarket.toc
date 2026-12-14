@@ -20,5 +20,8 @@ Presence.lua
 Deliveries.lua
 Negotiations.lua
 MailDelivery.lua
+RecipeData.lua
+Recipes.lua
 UI.lua
+CraftUI.lua
 Minimap.lua

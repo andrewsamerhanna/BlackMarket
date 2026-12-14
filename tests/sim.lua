@@ -7,7 +7,7 @@
 -- This exercises Util, Core, Store, Comm and Sync. UI.lua is loaded too but
 -- its window is never built here; check the window in game.
 local ROOT = (arg and arg[0] or "tests/sim.lua"):gsub("tests[/\\]sim%.lua$", "")
-local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "Negotiations.lua", "MailDelivery.lua", "UI.lua", "Minimap.lua" }
+local FILES = { "Util.lua", "Core.lua", "Categories.lua", "Store.lua", "Comm.lua", "Sync.lua", "Inventory.lua", "AHScan.lua", "Inquiries.lua", "Presence.lua", "Deliveries.lua", "Negotiations.lua", "MailDelivery.lua", "RecipeData.lua", "Recipes.lua", "UI.lua", "CraftUI.lua", "Minimap.lua" }
 
 math.randomseed(42)
 
@@ -67,6 +67,7 @@ SIM_ITEMS = {
   [5003] = { class = 2, type = "Weapon", sub = "One-Handed Swords", loc = "INVTYPE_WEAPON", q = 4, lvl = 60 },
   [5004] = { class = 0, type = "Consumable", sub = "Potion", loc = "", q = 1, lvl = 10 },
   [5005] = { class = 0, type = "Consumable", sub = "Consumable", loc = "", q = 1, lvl = 0 },
+  [4246] = { class = 4, type = "Armor", sub = "Leather", loc = "INVTYPE_WAIST", q = 2, lvl = 13 }, -- Fine Leather Belt
 }
 function SimItem(id)
   if SIM_ITEMS[id] then return SIM_ITEMS[id] end
@@ -936,6 +937,90 @@ check(#MD:Pending() == 0 and pend[1].rec.mailed, "sending it marks the deal mail
 local xb17 = find(NB, "buyer", "Sven", ml.n, "Sven")
 check(xb17.rec.mailed and NB:Progress(xb17):find("Mailed"), "the buyer sees it was mailed")
 Sv:fire("MAIL_CLOSED")
+
+print("18. Craft requests: recipe browser, posting, bids")
+local Rq = Client.new("Rhea")   -- requester
+local Cr = Client.new("Cato")   -- crafter
+Rq:login() Cr:login()
+advance(30)
+local Rec = Rq.BM.Recipes
+local belt = Rec:Get(3763)
+check(belt and belt.name == "Fine Leather Belt" and belt.item == 4246 and belt.prof.name == "Leatherworking"
+  and belt.skill == 55, "Fine Leather Belt is in the data with its item and skill")
+check(#belt.reagents == 2 and belt.reagents[1].id == 2318 and belt.reagents[1].count == 6
+  and belt.reagents[2].id == 2320 and belt.reagents[2].count == 2, "its mats: 6 Light Leather, 2 Coarse Thread")
+check(Rec:Count() > 2400 and #Rec:Professions() == 12, "every profession and over 2,400 recipes (" .. Rec:Count() .. ")")
+local inWaist = false
+for _, t in ipairs(Rec:Tree()) do
+  if t.prof.name == "Leatherworking" then
+    for _, g in ipairs(t.groups) do
+      if g.name == "Waist" then for _, x in ipairs(g.recipes) do if x == belt then inWaist = true end end end
+    end
+  end
+end
+check(inWaist, "tree: Leatherworking > Waist > Fine Leather Belt")
+local ench = Rec:Get(13626)
+check(ench and ench.item == 0 and Rec:Group(ench) == "Chest", "enchants sit under the slot they enchant (Enchanting > Chest)")
+check(Rec:Group(Rec:Get(7418)) == "Wrist", "slot taken from the name when the data has none (Enchant Bracer > Wrist)")
+Rq.env.BlackMarketDB.ah.scannedAt = Rq.env.GetServerTime()
+Rq.env.BlackMarketDB.ah.prices[2318] = 20
+Rq.env.BlackMarketDB.ah.prices[4246] = 900
+local total, priced, missing, lines = Rec:MatsCost(belt)
+check(total == 120 and priced == 1 and missing == 1 and lines[1].total == 120 and lines[2].each == nil,
+  "mats cost from the AH scan; mats not on the AH are counted apart")
+
+local bl = Rq.BM.Store:Post(4246, 2, 500, "B", "", "craft", "P", 3763)
+local el = Rq.BM.Store:Post(0, 1, 0, "B", "", "craft", "N", 13626)
+advance(30)
+local cbl = Cr.BM.Store:GetSeller("Rhea").listings[bl.n]
+local cel = Cr.BM.Store:GetSeller("Rhea").listings[el.n]
+check(cbl and cbl.kind == "craft" and Cr.BM.Store:RecipeSpell(cbl) == 3763 and Cr.BM.Store:Option(cbl) == "P",
+  "a craft request reaches others with its recipe and mats option")
+check(cel and cel.itemID == 0 and Cr.BM.Store:Recipe(cel) == Cr.BM.Recipes:Get(13626)
+  and Cr.BM.Store:ItemLabel(cel):find("Enchant Chest - Minor Stats", 1, true), "an enchant request has no item and shows the enchant")
+local crq = Cr.BM.Recipes:Requests()
+check(#crq == 2 and #Cr.BM.Recipes:Requests(3763) == 1, "the Requests view lists craft requests, by recipe")
+local inTrade = false
+for _, l in ipairs(Cr.BM.Store:Query({ side = "B" })) do if l.kind == "craft" then inTrade = true end end
+check(not inTrade, "craft requests stay out of the For Sale / trade queries")
+check(#Cr.BM.Recipes:Requests(nil, { text = "minor stats" }) == 1, "search finds an enchant request by its name")
+
+Cr.BM.UI:BidOnRequest(cbl, 350)
+advance(10)
+local bids = Rq.BM.Inquiries:List(bl)
+check(#bids == 1 and bids[1].name == "Cato" and bids[1].offer and bids[1].offer.price == 350
+  and bids[1].offer.by == "them", "a bid shows up for the requester as Cato's offer of 350c")
+local xr = find(Rq.BM.Negotiations, "buyer", "Rhea", bl.n, "Cato")
+check(xr and Rq.BM.Negotiations:NeedsAnswer(xr), "the requester sees it in Negotiations as buyer, waiting for an answer")
+Rq.BM.Negotiations:AnswerOffer(xr, "A")
+advance(10)
+local xc = find(Cr.BM.Negotiations, "seller", "Rhea", bl.n, "Rhea")
+check(xc and xc.rec.offer.status == "A", "the crafter sees the bid accepted")
+Rq:fire("CHAT_MSG_WHISPER", "I can do |cff71d5ff|Hspell:13626:0|h[Enchant Chest - Minor Stats]|h|r for you", "Dax Moor")
+local ebids = Rq.BM.Inquiries:List(el)
+check(#ebids == 1 and ebids[1].name == "Dax Moor", "a whisper linking the enchant counts as a contact on the enchant request")
+
+local craft_ok, craft_err = pcall(function()
+  local UI = Rq.BM.UI
+  UI:Open("browse")
+  UI.W.state.side = "B"
+  UI:Refresh()
+  UI:ShowCraftRecipe(belt)
+  UI:CraftFormSubmit()
+  UI:ShowCraftRecipe(ench)
+  UI:EditCraft(el)
+  UI:CraftFormSubmit()
+  UI:ShowTab("mine")
+  UI:ShowTab("negotiations")
+  local CUI = Cr.BM.UI
+  CUI:Open("browse")
+  CUI.W.state.side = "B"
+  CUI.W.state.text = "belt"
+  CUI:Refresh()
+  CUI:ShowCraftRecipe(belt)
+  CUI:ShowTab("negotiations")
+end)
+check(craft_ok, "Requests view builds, posts and edits without errors" .. (craft_ok and "" or (": " .. tostring(craft_err))))
 
 print("")
 print(string.format("Traffic: %d messages, %d bytes, largest %d bytes. By type: CHANNEL %d, WHISPER %d, GUILD %d",

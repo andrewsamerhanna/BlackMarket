@@ -104,6 +104,23 @@ local function OpenWhisper(name, text)
   end
 end
 
+-- Tooltip for a listing's item, or the enchant for an enchant request.
+local function SetListingTooltip(l)
+  if l.itemID == 0 then
+    local spell = BM.Store:RecipeSpell(l)
+    if spell and GameTooltip.SetSpellByID then GameTooltip:SetSpellByID(spell)
+    else GameTooltip:SetText(BM.Store:ItemLabel(l)) end
+  else
+    GameTooltip:SetItemByID(l.itemID)
+  end
+  local r = BM.Store:Recipe(l)
+  if r then
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Craft request: " .. r.prof.name .. " (" .. r.skill .. ")", 0.6, 0.8, 1)
+    if l.price == 0 then GameTooltip:AddLine("Open to bids: no fee set.", 1, 0.82, 0) end
+  end
+end
+
 ----------------------------------------------------------------------
 -- Listing rows (shared by Browse and My Listings)
 ----------------------------------------------------------------------
@@ -163,7 +180,7 @@ local function CreateRow(parent, i, actions, width, widths)
   row:SetScript("OnEnter", function(self)
     if not self.listing then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetItemByID(self.listing.itemID)
+    SetListingTooltip(self.listing)
     if self.listing.note ~= "" then
       GameTooltip:AddLine(" ")
       GameTooltip:AddLine("Note: " .. self.listing.note, 1, 1, 1, true)
@@ -200,11 +217,11 @@ local function FillRow(row, l, mine)
   if not l then row:Hide() return end
   local pending = BM.Store:IsPending(l)
   row:SetAlpha(pending and not mine and 0.6 or 1)
-  row.icon:SetTexture(BM.Store:ItemIcon(l.itemID))
+  row.icon:SetTexture(BM.Store:ListingIcon(l))
   row.cells.item:SetText(BM.Store:ItemLabel(l))
   row.cells.count:SetText(l.count)
-  row.cells.price:SetText(U.Money(l.price))
-  row.cells.total:SetText(U.Money(l.price * l.count))
+  row.cells.price:SetText(l.price > 0 and U.Money(l.price) or "|cffffd000Open to bids|r")
+  row.cells.total:SetText(l.price > 0 and U.Money(l.price * l.count) or "-")
   -- Name coloured by status: green online, orange AFK, red offline. * = relayed.
   local seller = BM.Presence:Colorize(l.seller) .. (l.verified and "" or "|cff999999*|r")
   row.cells.seller:SetText(mine and HaveText(l) or seller)
@@ -451,10 +468,14 @@ local function BuildBrowse(parent)
   p.count = Label(p, "", "GameFontHighlightSmall")
   p.count:SetPoint("TOPRIGHT", -16, -10)
 
+  -- For Sale: category list and listings. Requests: the recipe browser (CraftUI.lua).
+  local sv = CreateFrame("Frame", nil, p)
+  sv:SetAllPoints()
+  p.saleView = sv
   local listW = WIDTH - 40 - CAT_W - 10
-  p.categories = BuildCategories(p, 18 + ROWS * ROW_H)
+  p.categories = BuildCategories(sv, 18 + ROWS * ROW_H)
 
-  local list = CreateFrame("Frame", nil, p)
+  local list = CreateFrame("Frame", nil, sv)
   list:SetPoint("TOPLEFT", 14 + CAT_W + 10, -36)
   list:SetSize(listW, 18 + ROWS * ROW_H)
   p.header = CreateHeader(list)
@@ -473,8 +494,9 @@ local function BuildBrowse(parent)
     UI:Refresh()
   end)
 
-  p.pager = Pager(p, function(d) state.page = state.page + d; UI:Refresh() end)
+  p.pager = Pager(sv, function(d) state.page = state.page + d; UI:Refresh() end)
   p.pager:SetPoint("BOTTOMLEFT", 14 + CAT_W + 10, 8)
+  p.craftView = UI:BuildCraftView(p)
   return p
 end
 
@@ -787,7 +809,19 @@ local function BuildPost(parent)
     return self.optB:GetChecked() and self.optCodes[2] or self.optCodes[1]
   end
   p.sideSell:SetScript("OnClick", function() p:SetSide("S") end)
-  p.sideBuy:SetScript("OnClick", function() p:SetSide("B") end)
+  -- Requests are for crafted items (1.0) and are posted from Browse > Requests.
+  -- Old requests can still be edited here.
+  p.sideBuy:SetScript("OnClick", function()
+    if post.editing then return p:SetSide("B") end
+    p:SetSide("S")
+    local recipes = post.itemID and BM.Recipes:ForItem(post.itemID)
+    if recipes then
+      UI:ShowCraftRecipe(recipes[1])
+    else
+      BM:Print("Requests are for crafted items. Open Browse > Requests and pick a recipe"
+        .. (post.itemID and " (no profession makes this item)." or "."))
+    end
+  end)
   p:SetSide("S")
 
   y = y - 34
@@ -1007,7 +1041,9 @@ local function BuildMine(parent)
       UI:Refresh()
     end)
     row.buttons[3]:SetScript("OnClick", function()
-      if row.listing then UI:BeginEdit(row.listing) end
+      local l = row.listing
+      if not l then return end
+      if l.kind == "craft" then UI:EditCraft(l) else UI:BeginEdit(l) end
     end)
     row.buttons[4]:SetScript("OnClick", function(self)
       local l = row.listing
@@ -1144,7 +1180,7 @@ local function BuildNegotiations(parent)
           GameTooltip:AddLine(msg, 1, 1, 1, true)
         end
       else
-        GameTooltip:SetItemByID(e.g.l.itemID)
+        SetListingTooltip(e.g.l)
         local opt = BM.Store:OptionText(e.g.l)
         if opt then GameTooltip:AddLine(opt, 0.6, 0.8, 1) end
       end
@@ -1265,7 +1301,7 @@ local function BuildNegotiations(parent)
   box.oDecline:SetScript("OnClick", function() local x = Selected() if x then BM.Negotiations:AnswerOffer(x, "D") UI:Refresh() end end)
   box.whisper:SetScript("OnClick", function()
     local x = Selected()
-    if x then OpenWhisper(x.other, string.format("Hi! About the %s x%d on the Black Market: ", ItemLink(x.l.itemID) or BM.Store:ItemLabel(x.l), x.l.count)) end
+    if x then OpenWhisper(x.other, string.format("Hi! About the %s x%d on the Black Market: ", (x.l.itemID ~= 0 and ItemLink(x.l.itemID)) or BM.Store:ItemLabel(x.l), x.l.count)) end
   end)
   box.dismiss:SetScript("OnClick", function(self)
     local x = Selected()
@@ -1388,6 +1424,12 @@ function UI:ShowNegotiation(l)
   self:ShowTab("negotiations")
 end
 
+-- Shared with CraftUI.lua (loaded after this file).
+UI.W = { Label = Label, Button = Button, EditBox = EditBox, ArmConfirm = ArmConfirm, ItemLink = ItemLink,
+  MoneyFromBoxes = MoneyFromBoxes, SetMoneyBoxes = SetMoneyBoxes, OpenWhisper = OpenWhisper,
+  Pager = Pager, SetListingTooltip = SetListingTooltip, state = state, panels = panels,
+  WIDTH = WIDTH, ROW_H = ROW_H }
+
 ----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
@@ -1401,6 +1443,15 @@ function UI:Refresh()
   if not frame or not frame:IsShown() then return end
   if state.tab == "browse" then
     local p = panels.browse
+    p.rarity:SetText(RarityText(state.quality))
+    p.sell:SetEnabled(state.side ~= "S")
+    p.buy:SetEnabled(state.side ~= "B")
+    p.saleView:SetShown(state.side ~= "B")
+    p.craftView:SetShown(state.side == "B")
+    if state.side == "B" then
+      p.craftView:Fill()
+      return UI:RefreshStatus()
+    end
     local all = BM.Store:Query({ text = state.text, side = state.side, sort = state.sort,
       minLevel = state.minLevel, maxLevel = state.maxLevel, quality = state.quality })
     p.categories:Fill(CategoryEntries(all))
@@ -1420,11 +1471,7 @@ function UI:Refresh()
       if l then p.rows[i].action:SetEnabled(l.seller ~= BM:Me()) end
     end
     p.pager:Set(page, pages)
-    local noun = state.side == "B" and "request" or "listing"
-    p.count:SetText(#list .. " " .. noun .. (#list == 1 and "" or "s"))
-    p.header.seller:SetText(state.side == "B" and "Requester" or "Seller")
-    p.sell:SetEnabled(state.side ~= "S")
-    p.buy:SetEnabled(state.side ~= "B")
+    p.count:SetText(#list .. " listing" .. (#list == 1 and "" or "s"))
   elseif state.tab == "post" then
     panels.post.compare:Fill(post.itemID) -- new listings may have arrived
   elseif state.tab == "negotiations" then
@@ -1440,7 +1487,7 @@ function UI:Refresh()
     local N = BM.Negotiations
     p.role:Set(state.mineRole, N:WaitingCount("seller"), N:WaitingCount("buyer"))
     p.empty:SetText(#list == 0 and (side == "S" and "You have nothing for sale. Use Post to list something."
-      or "You have no requests. Use Post and pick \"I'm requesting it\".") or "")
+      or "You have no requests. Open Browse > Requests, pick a recipe and click Post request.") or "")
     local page, pages, offset = Paginate(list, state.minePage)
     state.minePage = page
     for i = 1, ROWS do
@@ -1449,6 +1496,10 @@ function UI:Refresh()
     end
     p.pager:Set(page, pages)
   end
+  self:RefreshStatus()
+end
+
+function UI:RefreshStatus()
   local st = BM.Store:Stats()
   local sync = BM.Comm.channelState == "ok" and "|cff40ff40live|r"
     or (BM.Comm.channelState == "blocked" and "|cffffd000guild and whispers only|r" or "|cff999999connecting|r")
