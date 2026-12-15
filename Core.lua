@@ -4,6 +4,7 @@ _G.BlackMarket = BM
 BM.VERSION = "0.9.0-beta"
 BM.PROTOCOL = 1     -- bump the major wire version only for breaking changes
 BM.DB_SCHEMA = 1
+BM.DISCORD = "https://discord.gg/M84m4ZEEDc"   -- community, bug reports, beta builds
 
 local U = BM.Util
 
@@ -212,6 +213,47 @@ function BM:RequestSync()
   BM:Print("Sync requested.")
 end
 
+-- One line for bug reports: addon version, realm, faction.
+function BM:VersionLine()
+  local realm = GetRealmName and GetRealmName() or "?"
+  local faction = UnitFactionGroup and UnitFactionGroup("player") or "?"
+  return string.format("Black Market %s (protocol %d) | %s | %s", BM.VERSION, BM.PROTOCOL, realm or "?", faction or "?")
+end
+
+-- Chat can't be copied in game, so show text in a selected edit box.
+-- Own frame, not StaticPopup (addon popups there can taint Blizzard's dialogs).
+local copyFrame
+function BM:ShowCopyBox(title, text)
+  if not copyFrame then
+    copyFrame = CreateFrame("Frame", "BlackMarketCopyBox", UIParent, "BasicFrameTemplateWithInset")
+    copyFrame:SetSize(400, 110)
+    copyFrame:SetPoint("TOP", 0, -180)
+    copyFrame:SetFrameStrata("DIALOG")
+    copyFrame:EnableMouse(true)
+    copyFrame.hint = copyFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    copyFrame.hint:SetPoint("TOP", 0, -32)
+    copyFrame.hint:SetText("Press Ctrl+C to copy, then Escape to close.")
+    local e = CreateFrame("EditBox", nil, copyFrame, "InputBoxTemplate")
+    e:SetSize(350, 22)
+    e:SetPoint("TOP", 0, -56)
+    e:SetAutoFocus(true)
+    e:SetScript("OnEscapePressed", function() copyFrame:Hide() end)
+    e:SetScript("OnEnterPressed", function() copyFrame:Hide() end)
+    -- Keep the text fixed so a stray keypress can't change what gets copied.
+    e:SetScript("OnTextChanged", function(self, user)
+      if user then self:SetText(copyFrame.value) self:HighlightText() end
+    end)
+    copyFrame.edit = e
+    tinsert(UISpecialFrames, "BlackMarketCopyBox")
+  end
+  copyFrame.value = text
+  if copyFrame.TitleText then copyFrame.TitleText:SetText(title) end
+  copyFrame:Show()
+  copyFrame.edit:SetText(text)
+  copyFrame.edit:SetFocus()
+  copyFrame.edit:HighlightText()
+end
+
 ----------------------------------------------------------------------
 -- Slash commands
 ----------------------------------------------------------------------
@@ -240,6 +282,13 @@ SlashCmdList.BLACKMARKET = function(msg)
     BM:Print("Debug " .. (BM.db.settings.debug and "on" or "off"))
   elseif cmd == "minimap" then
     BM.Minimap:Toggle()
+  elseif cmd == "version" or cmd == "ver" then
+    local line = BM:VersionLine()
+    BM:Print(line)
+    BM:ShowCopyBox("Black Market version", line)
+  elseif cmd == "discord" then
+    BM:Print("Community, bug reports and beta builds: " .. BM.DISCORD)
+    BM:ShowCopyBox("Black Market Discord", BM.DISCORD)
   elseif cmd == "wipe" then
     BM.Store:WipeOthers()
     BM:Print("Cleared cached listings from other players. Yours were kept.")
@@ -253,5 +302,8 @@ SlashCmdList.BLACKMARKET = function(msg)
     BM:Print("/bm minimap  hide or show the minimap button")
     BM:Print("/bm wipe  forget other players' listings")
     BM:Print("/bm debug  toggle debug output")
+    BM:Print("/bm version  addon version, realm and faction (paste it in bug reports)")
+    BM:Print("/bm discord  copy the Discord invite")
+    BM:Print("Discord (community, bug reports, betas): " .. BM.DISCORD)
   end
 end

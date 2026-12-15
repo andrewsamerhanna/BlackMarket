@@ -9,6 +9,16 @@ Version 0.9 beta covers direct trades. Craft requests (1.0) are in progress: pos
 a request for any crafted item or enchant and crafters bid a fee. Bot detection
 (2.0) comes later.
 
+## Community and support
+
+Join the Black Market Discord: https://discord.gg/M84m4ZEEDc
+
+- Report bugs in **#bug-reports**. Include the line from `/bm version` (addon
+  version, realm and faction), and for sync problems the output of `/bm diag`.
+- Beta builds are posted in **#beta-downloads**.
+
+In game, `/bm discord` shows the invite in a box you can copy from.
+
 ## Install
 
 The addon lives in this repo's root. Link it into the game's AddOns folder once
@@ -213,6 +223,8 @@ Drag it to move it around the minimap edge; its spot is saved per character.
 | `/bm minimap` | Hides or shows the minimap button. |
 | `/bm wipe` | Forgets every other player's listings stored on your computer. Your own listings are kept. The board fills back up as you sync with other players. |
 | `/bm debug` | Turns debug messages in chat on or off. Only useful when tracking down a bug. |
+| `/bm version` | Prints the addon version, your realm and faction on one line, and opens a box so you can copy it. Paste it into bug reports. |
+| `/bm discord` | Opens a box with the Discord invite so you can copy it. |
 | `/bm help` (or anything else) | Lists the commands in chat. |
 
 ## How sync works
