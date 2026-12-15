@@ -17,7 +17,9 @@ Join the Black Market Discord: https://discord.gg/M84m4ZEEDc
   version, realm and faction), and for sync problems the output of `/bm diag`.
 - Beta builds are posted in **#beta-downloads**.
 
-In game, `/bm discord` shows the invite in a box you can copy from.
+In game, the window's **About** tab shows the creator (KaleidoFuse), the GitHub
+and Discord links and your bug report line, each in a box you can copy from.
+`/bm discord` shows the invite in a copy box too.
 
 ## Install
 

@@ -5,6 +5,8 @@ BM.VERSION = "0.9.0-beta"
 BM.PROTOCOL = 1     -- bump the major wire version only for breaking changes
 BM.DB_SCHEMA = 1
 BM.DISCORD = "https://discord.gg/M84m4ZEEDc"   -- community, bug reports, beta builds
+BM.GITHUB = "https://github.com/andrewsamerhanna/BlackMarket"
+BM.AUTHOR = "KaleidoFuse"
 
 local U = BM.Util
 

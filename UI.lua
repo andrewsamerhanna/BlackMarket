@@ -1226,6 +1226,59 @@ local function NegEntries(role)
   return out
 end
 
+----------------------------------------------------------------------
+-- About: creator, links and the version line for bug reports
+----------------------------------------------------------------------
+-- In-game text can't be clicked or copied, so links sit in read-only edit
+-- boxes: click one to select it, then Ctrl+C.
+local function CopyField(parent, value)
+  local e = EditBox(parent, 420)
+  e:SetText(value)
+  e:SetCursorPosition(0)
+  e:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+  e:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
+  e:SetScript("OnTextChanged", function(self, user)
+    if user then self:SetText(value) self:HighlightText() end
+  end)
+  return e
+end
+
+local function BuildAbout(parent)
+  local p = CreateFrame("Frame", nil, parent)
+  p:SetAllPoints()
+  local title = Label(p, "Black Market", "GameFontNormalHuge")
+  title:SetPoint("TOP", 0, -40)
+  local ver = Label(p, "Version " .. BM.VERSION, "GameFontHighlight")
+  ver:SetPoint("TOP", title, "BOTTOM", 0, -8)
+  local by = Label(p, "Created by " .. BM.AUTHOR, "GameFontNormalLarge")
+  by:SetPoint("TOP", ver, "BOTTOM", 0, -16)
+  local blurb = Label(p, "Trade directly with other players: no deposits, no auction house cut, no listing timers.", "GameFontHighlightSmall")
+  blurb:SetPoint("TOP", by, "BOTTOM", 0, -12)
+
+  local rows = {
+    { "GitHub", BM.GITHUB },
+    { "Discord", BM.DISCORD },
+    { "Bug report line", function() return BM:VersionLine() end },
+  }
+  local y = -200
+  p.fields = {}
+  for _, r in ipairs(rows) do
+    local l = Label(p, r[1], "GameFontNormal")
+    l:SetPoint("TOPRIGHT", p, "TOP", -230, y - 3)
+    l:SetJustifyH("RIGHT")
+    local value = type(r[2]) == "function" and r[2]() or r[2]
+    local e = CopyField(p, value)
+    e:SetPoint("TOPLEFT", p, "TOP", -210, y)
+    p.fields[#p.fields + 1] = e
+    y = y - 34
+  end
+  local hint = Label(p, "Click a box to select it, then press Ctrl+C to copy.", "GameFontDisableSmall")
+  hint:SetPoint("TOP", p, "TOP", 0, y - 6)
+  local help = Label(p, "Report bugs in #bug-reports on Discord (paste the bug report line). Beta builds are in #beta-downloads.", "GameFontHighlightSmall")
+  help:SetPoint("TOP", hint, "BOTTOM", 0, -14)
+  return p
+end
+
 local function BuildNegotiations(parent)
   local p = CreateFrame("Frame", nil, parent)
   p:SetAllPoints()
@@ -1667,11 +1720,13 @@ function UI:Build()
   panels.post = BuildPost(content)
   panels.mine = BuildMine(content)
   panels.negotiations = BuildNegotiations(content)
+  panels.about = BuildAbout(content)
 
-  local order = { { "browse", "Browse" }, { "post", "Post" }, { "mine", "My Listings" }, { "negotiations", "Negotiations" } }
+  local order = { { "browse", "Browse", 88 }, { "post", "Post", 88 }, { "mine", "My Listings", 88 },
+    { "negotiations", "Negotiations", 88 }, { "about", "About", 62 } }
   local prev
   for _, t in ipairs(order) do
-    local b = Button(frame, t[2], 96, 24)
+    local b = Button(frame, t[2], t[3], 24)
     if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("BOTTOMLEFT", 12, 6) end
     b:SetScript("OnClick", function() UI:ShowTab(t[1]) end)
     tabs[t[1]] = b
@@ -1695,7 +1750,7 @@ function UI:Build()
   frame.sync = sync
 
   -- Same as /bm scan: full auction house scan for lowest prices.
-  local scan = Button(frame, "Scan AH", 90, 24)
+  local scan = Button(frame, "Scan AH", 80, 24)
   scan:SetPoint("LEFT", sync, "RIGHT", 4, 0)
   scan:SetScript("OnClick", function() BM.AHScan:Start() end)
   scan:SetScript("OnEnter", function(self)
@@ -1713,7 +1768,7 @@ function UI:Build()
 
   frame.status = Label(frame, "", "GameFontDisableSmall")
   frame.status:SetPoint("BOTTOMRIGHT", -14, 8)
-  frame.status:SetWidth(330) -- wraps to two lines rather than run into the buttons
+  frame.status:SetWidth(320) -- wraps to two lines rather than run into the buttons
   frame.status:SetJustifyH("RIGHT")
 
   frame:SetScript("OnShow", function() UI:Refresh() end)
