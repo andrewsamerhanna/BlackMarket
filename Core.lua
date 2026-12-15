@@ -1,7 +1,7 @@
 -- Black Market: bootstrap, saved variables, events, callbacks, slash commands.
 local ADDON, BM = ...
 _G.BlackMarket = BM
-BM.VERSION = "0.9.0-beta"
+BM.VERSION = "0.9.2-beta"
 BM.PROTOCOL = 1     -- bump the major wire version only for breaking changes
 BM.DB_SCHEMA = 1
 BM.DISCORD = "https://discord.gg/M84m4ZEEDc"   -- community, bug reports, beta builds
